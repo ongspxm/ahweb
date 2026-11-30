@@ -137,8 +137,22 @@ let projectRoots = [],
 	selectedProject = "",
 	worktreePaths = [],
 	selectedWorktree = "";
+const initialLocationParams = new URL(location.href).searchParams;
+let initialLocationPending = true;
+let workspaceRefreshRunning = false;
 
 // === utils + state actions
+function writeLocation(project, worktree, sessid) {
+	const url = new URL(location.href);
+	if (project) url.searchParams.set("project", project);
+	else url.searchParams.delete("project");
+	if (worktree) url.searchParams.set("worktree", worktree);
+	else url.searchParams.delete("worktree");
+	if (sessid) url.searchParams.set("sessid", sessid);
+	else url.searchParams.delete("sessid");
+	history.replaceState(history.state, "", url);
+}
+
 function localISO(timestamp) {
 	if (!Number.isFinite(timestamp) || timestamp <= 0) return "";
 	function _pad(value) {
@@ -167,7 +181,7 @@ function setNotice(id, message) {
 	if (message)
 		noticeTimers.set(
 			id,
-			setTimeout(() => setNotice(id, ""), 10000),
+			setTimeout(() => setNotice(id, ""), 8000),
 		);
 	else noticeTimers.delete(id);
 	eleNoticeList.replaceChildren();
@@ -198,6 +212,43 @@ function setError(message) {
 
 function cachePath(folder) {
 	return realFolder[folder] || folder;
+}
+
+function updateSessionCache(listedFolder, body) {
+	const realpath = body.folder || listedFolder,
+		oldChats = CACHE.chats[listedFolder];
+	realFolder[listedFolder] = realpath;
+	let chats = CACHE.chats[realpath];
+	if (!chats) chats = CACHE.chats[realpath] = {};
+	if (oldChats && oldChats !== chats) {
+		Object.assign(chats, oldChats);
+		delete CACHE.chats[listedFolder];
+	}
+	const sessions = body.sessions || [],
+		listed = new Set(sessions.map((session) => session.sessid));
+	for (const id of Object.keys(chats))
+		if (!listed.has(id)) {
+			const chat = chats[id];
+			if (chat.busy || chat.queued) continue;
+			stopPollSess(realpath, id);
+			delete chats[id];
+		}
+	for (const session of sessions) {
+		const { last_timestamp, ...fields } = session;
+		let chat = chats[session.sessid];
+		if (!chat)
+			chat = chats[session.sessid] = {
+				sessid: session.sessid,
+				events: [],
+				stats: null,
+				queued: "",
+				busy: false,
+				tstamp: null,
+			};
+		Object.assign(chat, fields, { tstamp: last_timestamp });
+		if (session.busy) startPollSess(realpath, session.sessid);
+	}
+	return sessions;
 }
 
 function chatInfo(f, id) {
@@ -1266,6 +1317,25 @@ window.apiLoadModels = apiLoadModels;
 	daysInput.addEventListener("input", () => _reset());
 	dialog.addEventListener("close", () => _reset());
 }
+function setWorkspaceFolder(path) {
+	const next = path.trim();
+	if (folder === next && eleDir.value === next) return;
+	folder = eleDir.value = next;
+	eleDir.dispatchEvent(new Event("change"));
+}
+
+function resetWorkspace() {
+	selectedProject = selectedWorktree = "";
+	worktreePaths = [];
+	initialLocationPending = false;
+	setWorkspaceFolder("");
+	eleSess.replaceChildren();
+	eleSess.removeAttribute("hx-get");
+	eleCount.textContent = eleFolder.textContent = "";
+	apiLoadSess("", "");
+	renderProjectLists();
+}
+
 async function apiLoadProjects() {
 	try {
 		const r = await fetch("/api/config"),
@@ -1274,33 +1344,158 @@ async function apiLoadProjects() {
 		projectRoots = (body.git_root_real_dirs || "")
 			.split(/[\r\n]+/)
 			.filter(Boolean);
-		renderProjectLists();
 		if (projectRoots.length) {
-			await apiSelectProject(
-				projectRoots.includes(selectedProject)
-					? selectedProject
-					: projectRoots[0],
-			);
+			let project = projectRoots.includes(selectedProject)
+				? selectedProject
+				: projectRoots[0];
+			if (initialLocationPending) {
+				const projectParam = initialLocationParams.get("project");
+				project = projectRoots.includes(projectParam)
+					? projectParam
+					: projectRoots[0];
+			}
+			await apiSelectProject(project);
 		} else {
-			selectedProject = selectedWorktree = folder = "";
-			worktreePaths = [];
-			renderProjectLists();
-			eleDir.value = "";
-			eleSess.replaceChildren();
-			eleSess.removeAttribute("hx-get");
-			eleCount.textContent = eleFolder.textContent = "";
-			apiLoadSess("", "");
+			resetWorkspace();
 			window.apiLoadFiles("");
 			window.apiLoadGit("");
 		}
 	} catch (err) {
+		initialLocationPending = false;
 		setError(err.message);
 	}
 }
 
+async function apiRefreshWorkspace() {
+	if (workspaceRefreshRunning || initialLocationPending) return;
+	workspaceRefreshRunning = true;
+	const currProject = selectedProject,
+		currWorktree = selectedWorktree,
+		currChat = sessid,
+		currFolder = folder;
+	async function _get(path) {
+		const r = await fetch(path),
+			body = await r.json();
+		if (!r.ok) throw new Error(body.error || `Could not load ${path}`);
+		return body;
+	}
+	try {
+		// === pull projects
+		const config = await _get("/api/config");
+		const nextProjectRoots = (config.git_root_real_dirs || "")
+			.split(/[\r\n]+/)
+			.filter(Boolean);
+		if (
+			selectedProject !== currProject ||
+			selectedWorktree !== currWorktree ||
+			sessid !== currChat
+		)
+			return;
+		projectRoots = nextProjectRoots;
+		const project = projectRoots.includes(selectedProject)
+			? selectedProject
+			: projectRoots[0] || "";
+		if (!project) {
+			resetWorkspace();
+			if (currFolder) {
+				window.apiLoadFiles("");
+				window.apiLoadGit("");
+			}
+			return;
+		}
+		if (project !== currProject) {
+			selectedProject = project;
+			selectedWorktree = "";
+			worktreePaths = [];
+			await apiSelectProject(project);
+			return;
+		}
+		renderProjectLists();
+
+		// === pull worktrees
+		const treeBody = await _get(`/api/worktrees?folder=${enc(project)}`);
+		if (
+			project !== selectedProject ||
+			currWorktree !== selectedWorktree ||
+			currChat !== sessid
+		)
+			return;
+		const worktrees = treeBody.worktrees || [];
+		worktreePaths = worktrees;
+		const worktree = worktrees.some((item) => item.dirname === currWorktree)
+			? currWorktree
+			: worktrees[0]?.dirname || "";
+		if (!worktree) {
+			selectedWorktree = "";
+			setWorkspaceFolder(project);
+			eleSess.replaceChildren();
+			eleSess.removeAttribute("hx-get");
+			eleCount.textContent = eleFolder.textContent = "";
+			apiLoadSess(project, "");
+			renderProjectLists();
+			return;
+		}
+		if (worktree !== currWorktree) {
+			selectedWorktree = worktree;
+			apiLoadSess(worktree, "");
+			apiLoadSessList(worktree);
+			renderProjectLists();
+			return;
+		}
+		selectedWorktree = worktree;
+		setWorkspaceFolder(worktree);
+		renderProjectLists();
+
+		// === pull chats
+		const listResults = await Promise.allSettled(
+			worktrees.map(async ({ dirname }) => ({
+				dirname,
+				body: await _get(`/api/list?folder=${enc(dirname)}`),
+			})),
+		);
+		if (
+			project !== selectedProject ||
+			worktree !== selectedWorktree ||
+			currChat !== sessid
+		)
+			return;
+		const lists = [],
+			listError = listResults.find((result) => result.status === "rejected")
+				?.reason?.message;
+		for (const result of listResults)
+			if (result.status === "fulfilled") lists.push(result.value);
+
+		for (const { dirname, body } of lists) updateSessionCache(dirname, body);
+		renderProjectLists();
+		renderSessList(worktree);
+		const activeList = lists.find((item) => item.dirname === worktree);
+		const activeResult =
+			listResults[worktrees.findIndex((item) => item.dirname === worktree)];
+		if (activeResult?.status === "rejected") {
+			setError(activeResult.reason.message);
+			return;
+		}
+		if (sessid === currChat && sessid) {
+			if (
+				activeList &&
+				!activeList.body.sessions?.some((session) => session.sessid === sessid)
+			)
+				apiLoadSess(worktree, "");
+			else htmx.trigger(eleChat, "refresh");
+		}
+		if (listError) setError(listError);
+	} catch (err) {
+		setError(err.message);
+	} finally {
+		workspaceRefreshRunning = false;
+	}
+}
+
 async function apiSelectProject(root) {
+	const chatAtStart = sessid;
 	selectedProject = root;
 	selectedWorktree = "";
+	writeLocation(root, "", "");
 	window.apiLoadFiles("");
 	window.apiLoadGit("");
 	worktreePaths = [];
@@ -1309,13 +1504,52 @@ async function apiSelectProject(root) {
 		const r = await fetch(`/api/worktrees?folder=${enc(root)}`),
 			body = await r.json();
 		if (!r.ok) throw new Error(body.error || "Could not load worktrees");
-		worktreePaths = body.worktrees || [];
-		selectedWorktree = worktreePaths.some(
-			(worktree) => worktree.dirname === folder,
+		if (
+			selectedProject !== root ||
+			selectedWorktree !== "" ||
+			sessid !== chatAtStart
 		)
-			? folder
-			: worktreePaths[0]?.dirname || "";
-		apiLoadSess(selectedWorktree || root, "");
+			return;
+		worktreePaths = body.worktrees || [];
+		if (initialLocationPending) {
+			const worktreeParam = initialLocationParams.get("worktree"),
+				worktreePathsList = worktreePaths.map((worktree) => worktree.dirname);
+			selectedWorktree = worktreePathsList.includes(worktreeParam)
+				? worktreeParam
+				: worktreePathsList[0] || "";
+			let sessions = [];
+			if (selectedWorktree) {
+				const sessionsResponse = await fetch(
+					`/api/list?folder=${enc(selectedWorktree)}`,
+				);
+				const sessionsBody = await sessionsResponse.json();
+				if (!sessionsResponse.ok)
+					throw new Error(
+						sessionsBody.error ||
+							`Could not load chats for ${selectedWorktree}`,
+					);
+				sessions = sessionsBody.sessions || [];
+			}
+			const sessidParam = initialLocationParams.get("sessid");
+			const session = sessions.find(
+				(session) => session.sessid === sessidParam,
+			);
+			initialLocationPending = false;
+			apiLoadSess(
+				selectedWorktree || root,
+				session?.sessid || "",
+				session?.harness,
+			);
+		} else {
+			selectedWorktree = worktreePaths.some(
+				(worktree) => worktree.dirname === folder,
+			)
+				? folder
+				: worktreePaths[0]?.dirname || "";
+			apiLoadSess(selectedWorktree || root, "");
+		}
+		const currWorktree = selectedWorktree,
+			currChat = sessid;
 
 		// here i want to load chats from all worktrees so that i can
 		// show correct status for that worktree. also keep listening to busy chats
@@ -1329,20 +1563,16 @@ async function apiSelectProject(root) {
 						throw new Error(
 							body.error || `Could not load chats for ${dirname}`,
 						);
-					const realpath = body.folder || dirname;
-					realFolder[dirname] = realpath;
-					let chats = CACHE.chats[realpath];
-					if (!chats) chats = CACHE.chats[realpath] = {};
-					for (const { last_timestamp, ...session } of body.sessions || []) {
-						let chat = chats[session.sessid];
-						if (!chat) {
-							chat = chats[session.sessid] = { events: [], stats: null };
-						}
-						Object.assign(chat, session, { tstamp: last_timestamp });
-						if (session.busy) startPollSess(realpath, session.sessid);
-					}
+					if (selectedProject !== root) return;
+					updateSessionCache(dirname, body);
 				}),
 		);
+		if (
+			selectedProject !== root ||
+			selectedWorktree !== currWorktree ||
+			sessid !== currChat
+		)
+			return;
 		renderProjectLists();
 		if (matchMedia("(max-width: 600px)").matches)
 			sideSections.forEach((section, i) => {
@@ -1350,7 +1580,10 @@ async function apiSelectProject(root) {
 			});
 		if (selectedWorktree) apiLoadSessList(selectedWorktree);
 	} catch (err) {
-		setError(err.message);
+		if (selectedProject === root) {
+			initialLocationPending = false;
+			setError(err.message);
+		}
 	}
 }
 
@@ -1365,10 +1598,13 @@ function apiSelectWorktree(path) {
 }
 
 function apiLoadSessList(f) {
-	folder = (f || selectedWorktree || eleDir.value).trim();
+	setWorkspaceFolder(f || selectedWorktree || eleDir.value);
 	selectedWorktree = folder;
-	eleDir.value = folder;
-	eleDir.dispatchEvent(new Event("change"));
+	writeLocation(
+		selectedProject,
+		worktreePaths.some((worktree) => worktree.dirname === folder) ? folder : "",
+		sessid,
+	);
 	renderProjectLists();
 	eleSess.setAttribute("hx-get", `/api/list?folder=${enc(folder)}`);
 	htmx.process(eleSess);
@@ -1379,18 +1615,21 @@ function apiLoadSessList(f) {
 	window.apiLoadGit(folder);
 }
 
-function apiLoadSess(f, id) {
+function apiLoadSess(f, id, initialHarness) {
 	// Render cached events, then refresh from the cache tail.
 	f = (f || eleDir.value).trim();
-	folder = f;
+	setWorkspaceFolder(f);
 	sessid = id;
-	const url = new URL(location.href);
-	if (id) url.searchParams.set("sessid", id);
-	else url.searchParams.delete("sessid");
-	history.replaceState(history.state, "", url);
+	writeLocation(
+		selectedProject,
+		worktreePaths.some((worktree) => worktree.dirname === f)
+			? f
+			: selectedWorktree || "",
+		id,
+	);
 	renderReset();
 	if (id) {
-		const harness = chatInfo(folder, id)?.harness || "pi";
+		const harness = chatInfo(folder, id)?.harness || initialHarness || "pi";
 		eleHarness.value = harness;
 		eleHarness.disabled = true;
 		eleChat.setAttribute(
@@ -1442,44 +1681,7 @@ document.body.addEventListener("htmx:afterRequest", (e) => {
 		} catch {
 			return;
 		}
-		const realpath = body.folder || listedFolder;
-		const oldChats = CACHE.chats[listedFolder];
-		realFolder[listedFolder] = realpath;
-		let chats = CACHE.chats[realpath];
-		if (!chats) {
-			chats = {};
-			CACHE.chats[realpath] = chats;
-		}
-		if (oldChats && oldChats !== chats) {
-			Object.assign(chats, oldChats);
-			delete CACHE.chats[listedFolder];
-		}
-		const sessions = body.sessions || [],
-			listed = new Set(sessions.map((s) => s.sessid));
-		for (const id of Object.keys(chats))
-			if (!listed.has(id)) {
-				const chat = chats[id];
-				if (chat.busy || chat.queued) continue;
-				stopPollSess(realpath, id);
-				delete chats[id];
-			}
-		for (const session of sessions) {
-			const { last_timestamp, ...fields } = session;
-			let chat = chats[session.sessid];
-			if (!chat) {
-				chat = chats[session.sessid] = {
-					sessid: session.sessid,
-					events: [],
-					stats: null,
-					queued: "",
-					busy: false,
-					tstamp: null,
-				};
-			}
-			Object.assign(chat, fields, { tstamp: last_timestamp });
-		}
-		for (const session of sessions)
-			if (session.busy) startPollSess(realpath, session.sessid);
+		updateSessionCache(listedFolder, body);
 		renderProjectLists();
 		if (listedFolder !== folder) return;
 		renderSessList(listedFolder);
@@ -1845,6 +2047,6 @@ collapseBtn.addEventListener("click", () => {
 apiLoadModels();
 window.apiLoadStatus?.()?.then?.(() => apiLoadModels());
 setInterval(() => {
-	if (folder) htmx.trigger(eleSess, "refresh");
+	apiRefreshWorkspace();
 }, 30_000);
 apiLoadProjects();
