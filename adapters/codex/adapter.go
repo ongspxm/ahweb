@@ -436,7 +436,10 @@ func (a *Adapter) Rewind(s *harness.Session, rewindID string) error {
 	threadID, isWriter := c.harnessID, c.isWriter
 	c.mu.Unlock()
 	if !isWriter {
-		if _, _, err := connRPC0.call("thread/resume", map[string]any{"threadId": threadID, "cwd": s.RealPath, "approvalPolicy": "never", "sandbox": "danger-full-access"}); err != nil {
+		if _, _, err := connRPC0.call("thread/resume", map[string]any{
+			"threadId": threadID, "cwd": s.RealPath, "approvalPolicy": "never", "sandbox": "danger-full-access",
+			"config": map[string]any{"model_reasoning_summary": "detailed"},
+		}); err != nil {
 			return err
 		}
 		c.mu.Lock()
@@ -496,7 +499,10 @@ func (a *Adapter) SendPrompt(s *harness.Session) error {
 
 	// swap the connection to write (if needed)
 	if !isWriter {
-		if _, _, err := connRPC0.call("thread/resume", map[string]any{"threadId": threadID, "cwd": s.RealPath, "approvalPolicy": "never", "sandbox": "danger-full-access"}); err != nil {
+		if _, _, err := connRPC0.call("thread/resume", map[string]any{
+			"threadId": threadID, "cwd": s.RealPath, "approvalPolicy": "never", "sandbox": "danger-full-access",
+			"config": map[string]any{"model_reasoning_summary": "detailed"},
+		}); err != nil {
 			return _rejectIfSubagentErr(err)
 		}
 		c.mu.Lock()
@@ -505,7 +511,7 @@ func (a *Adapter) SendPrompt(s *harness.Session) error {
 	}
 
 	// form the args and send it out
-	params := map[string]any{"threadId": threadID, "input": input, "cwd": s.RealPath}
+	params := map[string]any{"threadId": threadID, "input": input, "cwd": s.RealPath, "summary": "detailed"}
 	if model != nil {
 		params["model"] = model.ID
 	}
@@ -581,20 +587,27 @@ func (a *Adapter) Poll(s *harness.Session) error {
 			switch parts := item[key].(type) {
 			case []any:
 				for _, part := range parts {
+					var text string
 					switch v := part.(type) {
 					case string:
-						out.WriteString(v)
+						text = v
 					case map[string]any:
-						text, _ := v["text"].(string)
+						text, _ = v["text"].(string)
+					}
+					if text != "" {
+						if out.Len() > 0 && item["type"] == "reasoning" {
+							out.WriteByte('\n')
+						}
 						out.WriteString(text)
 					}
 				}
 			case string:
 				out.WriteString(parts)
 			}
-			if out.Len() > 0 {
+			if strings.TrimSpace(out.String()) != "" {
 				break
 			}
+			out.Reset()
 		}
 		return out.String()
 	}
@@ -694,6 +707,9 @@ func (a *Adapter) Poll(s *harness.Session) error {
 		case "ContextCompaction", "contextCompaction", "compacted":
 			return []harness.Event{{Type: harness.EventAssistant, Content: "Context compacted.", TimestampMs: timestamp, Model: metadata.model, Reasoning: metadata.reasoning}}
 		case "reasoning":
+			if strings.TrimSpace(content) == "" {
+				return nil
+			}
 			return []harness.Event{{Type: harness.EventThinking, Content: content, TimestampMs: timestamp, Model: metadata.model, Reasoning: metadata.reasoning}}
 		case "commandExecution":
 			id, _ := item["id"].(string)
@@ -955,7 +971,7 @@ func (a *Adapter) Poll(s *harness.Session) error {
 			}
 			c.mu.Unlock()
 		case "item/started", "item/completed":
-			if includeItemEvents && (method == "item/completed" || params.Item["type"] != "agentMessage") {
+			if includeItemEvents && (method == "item/completed" || (params.Item["type"] != "agentMessage" && params.Item["type"] != "reasoning")) {
 				_upsertItem(params.Item, params.StartedAtMs, params.TurnID, method == "item/completed")
 			}
 		case "item/agentMessage/delta":
@@ -1161,7 +1177,7 @@ func (a *Adapter) Poll(s *harness.Session) error {
 				_rememberChildPrompt(item)
 				status, _ := item["status"].(string)
 				active := status == "inProgress" || result.Thread.Status.Type == "active" && ti == lastTurn && ii == len(turn.Items)-1
-				if active && item["type"] == "agentMessage" {
+				if active && (item["type"] == "agentMessage" || item["type"] == "reasoning") {
 					continue
 				}
 				id, _ := item["id"].(string)
