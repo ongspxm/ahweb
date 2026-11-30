@@ -15,6 +15,30 @@ NOTE: when migrating, we move over the TODO and PARK notes (MOVE not COPY)
 potential backlog:
 - fork
 
+## 2026-12-01 DONE. webui. sync CLI after worktree swap
+why. project/worktree selection changes #directory.value in code, which does not emit change; CLI keeps old worktree active.
+now. notify CLI when selected folder changes, including when selection clears.
+shape. webui only. centralize folder updates and emit change only when folder differs; no API change.
+verify. Headless Chrome swap changed folder to second worktree; CLI hosts 1 -> 2, with 1 visible. WebUI review pass.
+
+## 2026-11-29 DONE. refresh project/worktree/chat lists
+want: every 30s, refresh projects, worktrees, chats. Keep valid selections.
+before: refresh only selected worktree chats. Projects/worktrees stale.
+fix: pull projects. Missing project -> first project, stop. Else keep project. Pull worktrees. Missing worktree -> first worktree, stop. Else keep worktree. Changed project -> stop. Pull chats for all worktrees. Missing chat -> empty chat, stop. Else keep chat. Changed project/worktree/chat -> stop. Keep sibling chat status.
+verify: go test ./... pass. node --check web/app_harness.js and git diff --check pass. Chrome loaded app and ran past refresh timer. Spong review pass.
+
+## 2026-11-29 DONE. webui. restore project, worktree, sessid on load
+why. URL only kept sessid. Reload dropped it. Project and worktree were not in URL. Reload opened first project, first worktree, no chat.
+now. URL keeps project, worktree, sessid. One writeLocation() helper. Startup restores valid values and falls back when values are stale. Chat only restores when listed for selected worktree.
+shape. webui only. no api change. old sessid-only URL still works (first project, first worktree).
+verify. go build ./... pass. node --check web/app_harness.js pass. git diff --check pass. Browser reload check not run.
+
+## 2026-11-29 PARK. adapters. headless rewind for Cursor, Claude, Copilot
+why. CLIs now offer interactive rewind, but ahweb adapters use headless streams or ACP.
+dig. Cursor /rewind has no documented ACP rollback method. Claude /rewind opens an interactive picker; -p has no rewind option. Copilot /undo opens a picker and ACP does not support it.
+plan. Resume when vendor exposes headless rollback targeting a user turn. Set Event.RewindID from source turn ID; Adapter.Rewind calls and verifies native rollback; existing poll path reloads full history and restores prompt/images.
+constraint. Do not automate terminal pickers, invent CLI calls, or edit transcripts. README says Prime rewind=0, but adapter implements Rewind and sets RewindID; correct table to 1.
+
 ## 2026-11-28 DONE. Claude and Cursor child sessions
 why. Both CLIs can spawn child agents, but ahweb lists and polls only parent transcripts.
 probe. Cursor Agent 2026.11.22-e9042b2 and Claude Code 2.1.332 each spawned a child and returned CHILD_PROBE_OK. Cursor stores child transcripts under `~/.cursor/projects/<project>/agent-transcripts/<parent-id>/subagents/<agent-id>.jsonl`. Claude stores them under `~/.claude/projects/<project>/<parent-id>/subagents/agent-<agent-id>.jsonl`, with a matching `.meta.json`. Parent output provides child ID.
@@ -53,6 +77,12 @@ why. Codex rollout reasoning items default to empty summary -> ahweb shows blank
 change. adapters/codex/adapter.go sets config.model_reasoning_summary=detailed on thread/start -> existing parser maps summary text to EventThinking. Uses shared daemon; no per-session CLI process.
 verify. go test ./... pass. Ran ahweb on branch feat-codex-reasoning-summary (.wt-featcodexreasoningsummary), sent POST /api/prompt harness=codex, polled GET /api/events -> got thinking event "**Parsing the color clues**".
 
+## 2026-12-01 DONE. Codex thinking content appears missing
+why. Codex thinking blocks could stay empty in partial poll or on resumed threads.
+dig. Live item/started emitted empty reasoning at seq N before item/completed filled summary; partial poll froze empty seq N. Resumed threads omitted detailed summary config on thread/resume and turn/start, and blank reasoning items were still emitted.
+fix. adapters/codex/adapter.go skips active/started reasoning until item/completed, sets detailed summary on thread/resume and turn/start, skips empty reasoning items, and joins multi-part summaries with newline.
+verify. Live custom-port API checks returned matching populated thinking events in partial poll and start_from=-1 historical poll on both fresh and resumed turns.
+
 ## 2026-11-26 DONE. ADAPTER-005 Claude thinking, tool results, and Prime errors
 why. real transcripts hold supported data -> adapters drop it silently.
 1. Claude thinking DONE: adapters/claude/adapter.go reads thinking on transcript blocks and keeps it as EventThinking content.
@@ -61,14 +91,14 @@ why. real transcripts hold supported data -> adapters drop it silently.
 api. fix adapter event mapping only; no endpoint or webui changes.
 checks. compare mapped events against real transcript samples; confirm thinking, tool results, errors survive full-history reload. Run go test ./....
 
-## 2026-11-26 PARK. Darwin startup force_perms
-why. harness file access triggers macOS prompts later -> trigger expected prompts at startup without launching harnesses.
-shape. main.go owns force_perms; run once at server startup after CLI command handling, before adapters start. Darwin only; no adapter, API, webui changes, or saved done flag.
-probe. fixed small list of existing Photos/Music library paths + known protected app-data paths. Open dir, read <=1 entry, close. No random scan, file read, write, or recursive walk; skip missing paths.
-errors. log denied/unexpected errors and continue; probe failure must not kill server. System prompts may wait for user.
-gate. test read-only probes first on macOS from same installed ahweb binary + launch context. Paths and TCC attribution vary -> prompts best-effort, not guaranteed. Pick real protected library paths, not just Pictures/Music parent folders.
-checks. verify fresh prompts, allow/deny, later harness access, repeat startup, missing paths, Linux no-op. Run go test ./... and go build ./...; review docs/review-api-gocode-architecture.md before edits.
-next. hold until user resumes; then confirm paths and real macOS results before coding. No cgo bridge, harness warmup, or Full Disk Access workaround.
+## 2026-11-30 DONE. Darwin startup file access permissions
+why. harness file access can trigger macOS permission prompts later -> probe protected access at startup and guide user to Full Disk Access when blocked.
+shape. Darwin only; run once at server startup after CLI command handling and before adapters start. No adapter, API, or webui changes; no saved done flag.
+probe. resolve home dir, then read a protected directory such as ~/Desktop with os.ReadDir. Do this at startup so access prompt appears upfront.
+errors. on os.ErrPermission, run `open "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles"`. Log other errors and continue; probe failure must not kill server.
+signing. sign ./ahweb after each rebuild with the same certificate so macOS remembers permission: `codesign --force --deep --sign "Cert" ./ahweb`.
+checks. on macOS verify prompt, allow/deny behavior, Full Disk Access settings open on denial, repeated startup, and permission persistence after rebuild with same certificate. Run go test ./... and go build ./...; Linux must remain a no-op.
+verify. go test -count=1 ./..., go build ./..., GOOS=darwin go build ./..., GOOS=darwin GOARCH=arm64 go build ./..., go vet ./..., GOOS=darwin go vet ./..., git diff --check pass. macOS runtime check not run on Linux host.
 
 ## 2026-11-26 DONE. webui sync model and thinking on chat open
 why. reopening existing chat should restore last session model and thinking effort instead of resetting to global defaults.

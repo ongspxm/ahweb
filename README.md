@@ -122,7 +122,7 @@ Event model/reasoning rows apply to assistant and thinking events; missing sourc
 | Can send images in prompts | 1 | 1 | 1 | 1 | 1 | 1 | 1 |
 | Can open parent-child session | 1 | 1 | 1 | 1 | 1 | 1 | 0 |
 | Can Delete session | 1 | ? | 1 | 1 | 0 | 0 | 1 |
-| Can Rewind to previous user msg | 1 | 0 | 1 | 1 | 0 | 0 | 0 |
+| Can Rewind to previous user msg | 1 | 1 | 1 | 1 | 0 | 0 | 0 |
 | Impl historical reads thru file/db | 0 | 0 | 0 | 0 | 1 | 1 | 1 |
 | Impl Session ctrl thru shared conn | 0 | 1 | 1 | 1 | 0 | 0 | 0 |
 | Impl Session ctrl thru isolated RPC | 1 | 0 | 0 | 0 | 0 | 0 | 0 |
