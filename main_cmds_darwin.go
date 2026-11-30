@@ -5,14 +5,35 @@ package main
 import (
 	"bytes"
 	"encoding/xml"
+	"errors"
 	"fmt"
+	"log"
 	"os"
+	"os/exec"
 	"os/user"
 	"path/filepath"
 	"strconv"
 )
 
 const serviceLabel = "com.ongspxm.ahweb"
+
+func probeStartupPermissions() {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		log.Printf("macos.file_access.home failed: %v", err)
+		return
+	}
+	if _, err := os.ReadDir(filepath.Join(home, "Desktop")); err != nil {
+		if errors.Is(err, os.ErrPermission) {
+			log.Printf("macos.file_access denied; opening Full Disk Access settings: %v", err)
+			if err := exec.Command("open", "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles").Run(); err != nil {
+				log.Printf("macos.file_access settings failed: %v", err)
+			}
+			return
+		}
+		log.Printf("macos.file_access probe failed: %v", err)
+	}
+}
 
 func serviceInstall(port int) error {
 	account, err := installUser()

@@ -12,6 +12,8 @@ import (
 
 const serviceName = "ahweb.service"
 
+func probeStartupPermissions() {}
+
 func serviceInstall(port int) error {
 	executable, err := os.Executable()
 	if err != nil {

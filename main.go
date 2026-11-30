@@ -111,6 +111,7 @@ func main() {
 		}
 		return
 	}
+	probeStartupPermissions()
 	serverHost, err := os.Hostname()
 	if err != nil {
 		log.Fatalf("host.name failed: %v", err)
