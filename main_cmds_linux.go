@@ -76,8 +76,7 @@ func serviceRestart() error {
 	}
 	unitPath := filepath.Join(home, ".config", "systemd", "user", serviceName)
 	if _, err := os.Stat(unitPath); os.IsNotExist(err) {
-		fmt.Println("run ahweb install")
-		return nil
+		return errNotInstalled
 	} else if err != nil {
 		return err
 	}

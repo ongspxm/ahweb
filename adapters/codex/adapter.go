@@ -719,14 +719,8 @@ func (a *Adapter) Poll(s *harness.Session) error {
 			if fields := strings.Fields(cmd); len(fields) > 0 {
 				name = filepath.Base(fields[0])
 			}
-			content = _itemJSON(item, false)
-			var content0 string
-			if actions, ok := item["commandActions"]; ok {
-				if raw, err := json.MarshalIndent(actions, "", "  "); err == nil {
-					content0 = string(raw)
-				}
-			}
-			return _toolEvent(name, id, content, content0, timestamp, status == "failed", nil, status != "inProgress")
+			content, _ = item["aggregatedOutput"].(string)
+			return _toolEvent(name, id, content, "", timestamp, status == "failed", nil, status != "inProgress")
 		case "Extension", "extension", "fileChange", "mcpToolCall", "dynamicToolCall", "webSearch", "imageGeneration":
 			id, _ := item["id"].(string)
 			name := typeName

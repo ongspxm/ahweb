@@ -1,5 +1,7 @@
 # ahweb
-A small local web client for various harnesses.
+Read here to learn why we wrote ahweb: https://ongspxm.gitlab.io/devlog/2026/11/ahweb/
+
+A small local web client for various harnesses
 config is stored in `~/.ahweb/config.json`
 
 ![screenshot](sshot.png)
@@ -38,7 +40,9 @@ All fields required unless marked optional.
   - `update`: concise newer-release notice; empty when not outdated.
   - `update_command`: copyable full update command.
   - `update_check_failed`: true if the update comparison could not complete.
-- `POST /api/update` starts the fixed update command shown on the Status tab.
+  - `active_cli`: running web terminal shells as `{ "folder": "...", "pid": N }` rows.
+- `GET /api/perf` returns up to 512 recent samples of perf metrics
+- `POST /api/update` runs `go install` over the running binary, then restarts the service.
 
 ### Config & models
 - `GET /api/config` returns all config as JSON; `GET /api/config?key=...` returns one value.
@@ -53,6 +57,7 @@ All fields required unless marked optional.
 - `GET /api/git?folder=...&file=...` returns `{ "diff": "..." }` combining staged and unstaged changes
     - untracked files are shown as additions
     - file=. returns the full patch as raw text
+- `POST /api/git?folder=...&file=...&stage=0|1` unstages or stages the full file, preserving working tree content.
 - `GET /api/file?folder=...&path=...` returns immediate children as `{"dirs": [...], "files": [...]}` for directories, or raw bytes with inline content type for files. Missing, outside-folder, or non-regular paths error.
 - `POST /api/file?folder=...` accepts multipart `file` and folder-relative `path`; missing destination directories are created. Optional `overwrite=true` replaces an existing regular file; returns `{"path":"..."}`.
 
@@ -171,10 +176,10 @@ Event model/reasoning rows apply to assistant and thinking events; missing sourc
 - doesnt support headless rewind
 
 ### copilot notes
-- few sources of info: event jsonl and sqlite3 db
-- sqlite3 db used for these use cases: list_sessions, token/cost usage, model listing
+- reads session files under `~/.copilot/session-state/<id>/` (`workspace.yaml` and `events.jsonl`)
+- model listing uses `copilot --acp`
 - session is defined as (harnessID, harnessSubID), a parent session will have harnessSubID=""
 - child sessions are not controllable (cant SendPrompt, Delete, etc etc)
 - live polling using stdout from copilot cmd
-- delete is hacky: manual remove from db "sessions" table
+- delete removes `session-state/<id>` directory
 - rewind is not supported yet.

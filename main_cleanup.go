@@ -178,7 +178,7 @@ func (a *app) handleCleanup(w http.ResponseWriter, r *http.Request) {
 		done := &sync.WaitGroup{}
 		done.Add(1)
 		select {
-		case a.pollJobs <- pollJob{session: s, pollJobsDone: done, deleteResult: result, deletePreviewTstamp: last}:
+		case a.pollJobs <- pollJob{session: s, pollJobsDone: done, deleteResult: result, deletePreviewTstamp: last, queuedAt: time.Now()}:
 		case <-r.Context().Done():
 			done.Done()
 			return r.Context().Err()
@@ -256,7 +256,7 @@ func (a *app) handleDeleteSession(w http.ResponseWriter, r *http.Request) {
 	done := &sync.WaitGroup{}
 	done.Add(1)
 	select {
-	case a.pollJobs <- pollJob{session: s, pollJobsDone: done, deleteResult: result, deletePreviewTstamp: last}:
+	case a.pollJobs <- pollJob{session: s, pollJobsDone: done, deleteResult: result, deletePreviewTstamp: last, queuedAt: time.Now()}:
 	case <-r.Context().Done():
 		done.Done()
 		return

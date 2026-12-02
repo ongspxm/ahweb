@@ -18,12 +18,11 @@ window.apiLoadFiles = async (root) => {
 			glyph = document.createElement("i"),
 			label = document.createElement("span");
 		state.className = "file-empty";
-		glyph.dataset.lucide = icon;
+		glyph.className = `icon icon-${icon}`;
 		glyph.setAttribute("aria-hidden", "true");
 		label.textContent = message;
 		state.append(glyph, label);
 		eleFileView.replaceChildren(state);
-		if (window.lucide) window.lucide.createIcons();
 	};
 	_empty(
 		root ? "file-search" : "folder-open",
@@ -45,7 +44,7 @@ window.apiLoadFiles = async (root) => {
 					icon = document.createElement("i"),
 					label = document.createElement("span"),
 					children = document.createElement("div");
-				icon.dataset.lucide = "folder";
+				icon.className = "icon icon-folder";
 				icon.setAttribute("aria-hidden", "true");
 				label.textContent = `${dir.split("/").at(-1)}/`;
 				summary.title = dir;
@@ -67,7 +66,7 @@ window.apiLoadFiles = async (root) => {
 				button.className = "file-entry";
 				button.type = "button";
 				button.setAttribute("aria-pressed", "false");
-				icon.dataset.lucide = "file";
+				icon.className = "icon icon-file";
 				icon.setAttribute("aria-hidden", "true");
 				label.textContent = file.split("/").at(-1);
 				button.title = file;
@@ -89,7 +88,6 @@ window.apiLoadFiles = async (root) => {
 				empty.textContent = "Empty folder";
 				target.append(empty);
 			}
-			if (window.lucide) window.lucide.createIcons();
 			return true;
 		} catch (err) {
 			if (request === fileListRequest) target.textContent = err.message;
@@ -120,13 +118,12 @@ window.apiLoadFiles = async (root) => {
 			link.target = "_blank";
 			link.rel = "noopener noreferrer";
 			link.className = "file-raw-link";
-			icon.dataset.lucide = "file";
+			icon.className = "icon icon-file";
 			icon.setAttribute("aria-hidden", "true");
 			link.append(icon);
 			title.textContent = path.split("/").at(-1);
 			header.append(link, title);
 			eleFileView.replaceChildren(header);
-			if (window.lucide) window.lucide.createIcons();
 			if (
 				type.startsWith("text/") ||
 				/^application\/(json|javascript|xml|yaml|x-yaml|toml)$/.test(type)
@@ -184,7 +181,8 @@ window.apiLoadFiles = async (root) => {
 };
 
 eleUploadFile.addEventListener("change", () => {
-	if (eleUploadFile.files[0] && !eleUploadPath.value.trim()) eleUploadPath.value = eleUploadFile.files[0].name;
+	if (eleUploadFile.files[0] && !eleUploadPath.value.trim())
+		eleUploadPath.value = eleUploadFile.files[0].name;
 });
 
 eleUploadForm.addEventListener("submit", async (event) => {
@@ -197,11 +195,12 @@ eleUploadForm.addEventListener("submit", async (event) => {
 		return;
 	}
 	if (!file || !path) {
-		eleUploadStatus.textContent = "Choose a file and enter its destination path";
+		eleUploadStatus.textContent =
+			"Choose a file and enter its destination path";
 		return;
 	}
 
-    // double upload to chk whether to replace
+	// double upload to chk whether to replace
 	const params = new URLSearchParams({ folder: root, path });
 	let overwrite = false;
 	try {
@@ -209,8 +208,7 @@ eleUploadForm.addEventListener("submit", async (event) => {
 		if (existing.ok) {
 			const isDirectory = !existing.headers.has("content-disposition");
 			await existing.body?.cancel();
-			if (isDirectory)
-				throw new Error("Destination is a folder");
+			if (isDirectory) throw new Error("Destination is a folder");
 			if (!window.confirm(`Replace ${path}?`)) return;
 			overwrite = true;
 		} else if (existing.status === 404) {

@@ -1,19 +1,29 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 )
+
+var errNotInstalled = errors.New("ahweb service is not installed")
 
 func runCommand(args []string, port int) (bool, error) {
 	if len(args) == 0 {
 		return false, nil
 	}
 	commands := map[string]func() error{
-		"status":    serviceStatus,
-		"logs":      serviceLogs,
-		"restart":   serviceRestart,
+		"status": serviceStatus,
+		"logs":   serviceLogs,
+		"restart": func() error {
+			err := serviceRestart()
+			if errors.Is(err, errNotInstalled) {
+				fmt.Println("run ahweb install")
+				return nil
+			}
+			return err
+		},
 		"uninstall": serviceUninstall,
 		"help": func() error {
 			fmt.Println(`Usage: ahweb <command>

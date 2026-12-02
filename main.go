@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
-	"io/fs"
 	"log"
 	"net/http"
 	"os"
@@ -90,6 +89,7 @@ type app struct {
 	pollStatus             string
 	pollJobs               chan pollJob
 	lastFolderCleanup      time.Time
+	perf                   perfStats
 	lastOpened             struct {
 		sync.Mutex
 		times map[string]map[string]int64
@@ -167,31 +167,37 @@ func main() {
 	server.pollLoop()
 
 	// all the server stuff
-	assets, err := fs.Sub(webFiles, "web")
+	staticHandler, err := newStaticHandler(webFiles)
 	if err != nil {
 		log.Fatal(err)
 	}
 	mux := http.NewServeMux()
-	mux.Handle("/", http.FileServer(http.FS(assets)))
+	mux.Handle("/", staticHandler)
 
-	mux.HandleFunc("/host", server.handleHost)
-	mux.HandleFunc("/api/status", server.handleStatus)
-	mux.HandleFunc("/api/config", server.handleConfig)
-	mux.HandleFunc("/api/models", server.handleModels)
-	mux.HandleFunc("/api/file", server.handleFile)
-	mux.HandleFunc("/api/addproject", server.handleAddProject)
-	mux.HandleFunc("/api/delproject", server.handleDelProject)
-	mux.HandleFunc("/api/worktrees", server.handleWorktrees)
-	mux.HandleFunc("/api/git", server.handleGit)
-	mux.HandleFunc("/api/list", server.handleList)
-	mux.HandleFunc("/cleanup", server.handleCleanup)
-	mux.HandleFunc("/api/events", server.handleEvents)
-	mux.HandleFunc("/api/stop", server.handleStop)
-	mux.HandleFunc("/api/unqueue", server.handleUnqueue)
-	mux.HandleFunc("/api/rewind", server.handleRewind)
-	mux.HandleFunc("/api/prompt", server.handlePrompt)
+	handleAPI := func(path string, handler http.HandlerFunc) {
+		mux.HandleFunc(path, server.trackAPI(path, handler))
+	}
+	handleAPI("/host", server.handleHost)
+	handleAPI("/api/status", server.handleStatus)
+	handleAPI("/api/perf", server.handlePerf)
+	handleAPI("/api/config", server.handleConfig)
+	handleAPI("/api/models", server.handleModels)
+	handleAPI("/api/file", server.handleFile)
+	handleAPI("/api/addproject", server.handleAddProject)
+	handleAPI("/api/delproject", server.handleDelProject)
+	handleAPI("/api/worktrees", server.handleWorktrees)
+	handleAPI("/api/git", server.handleGit)
+	handleAPI("/api/list", server.handleList)
+	handleAPI("/cleanup", server.handleCleanup)
+	handleAPI("/api/events", server.handleEvents)
+	handleAPI("/api/stop", server.handleStop)
+	handleAPI("/api/unqueue", server.handleUnqueue)
+	handleAPI("/api/rewind", server.handleRewind)
+	handleAPI("/api/prompt", server.handlePrompt)
+	handleAPI("/api/update", server.handleUpdate)
+
+	// ws long-lived connection is not an HTTP request sample.
 	mux.HandleFunc("/api/cli", server.handleCLI)
-	mux.HandleFunc("/api/update", server.handleUpdate)
 	address := fmt.Sprintf("0.0.0.0:%d", *port)
 	log.Printf("ahweb listening on http://%s", address)
 	if err := http.ListenAndServe(address, mux); err != nil {

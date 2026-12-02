@@ -54,3 +54,11 @@ Trigger: adapter starts owned CLI via "cmd.Start()" (streaming, long-lived, or t
 Verify: trace every "exec.Command"/"Start" + stop, cleanup, timeout, and error path -> uses "processgroup.Start" and "processgroup.Stop"/"Kill", reaps process, finishes output workers before clearing state.
 Exceptions: shared/detached daemons ("nohup", "daemon start", "service start"), sync one-shot "Output()"/"CombinedOutput()" commands without children, or RPC cancel that reliably stops child work.
 Severity: P1 if stopped work keeps running; P2 if child processes only leak.
+
+## ADAPTER-008: tool_end content contains only tool output
+
+Trigger: we want to the tool output to be easy to scan thru. It should only contain tool call output and no other metadata
+Invariant: "Content" contains only tool output/result (good: hello; bad: {"command":"printf hello","aggregatedOutput":"hello"}). Keep invocation details in "tool_start.Content" and status, name, and ID in their event fields.
+Verify: inspect live and full-history "tool_end" events from a real tool call -> content matches returned output and contains no command, input, status, or wrapper fields.
+Exceptions: if harness gives no output/result, flag it out; do not substitute call metadata.
+Severity: P2 if available output is missing or mixed with call metadata.

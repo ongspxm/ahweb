@@ -7,27 +7,42 @@
 import { gfm, gfmHtml, micromark } from "/lib/markdown/markdown.js";
 
 // mermaid utils
-window.mermaid.initialize({
-	startOnLoad: false,
-	securityLevel: "strict",
-	suppressErrorRendering: true,
-	theme: document.documentElement.dataset.theme === "dark" ? "dark" : "default",
-});
-let mermaidID = 0;
+let mermaidID = 0,
+	mermaidLoad = null;
+function _loadMermaid() {
+	if (window.mermaid) return Promise.resolve(window.mermaid);
+	if (mermaidLoad) return mermaidLoad;
+	mermaidLoad = new Promise((resolve, reject) => {
+		const script = document.createElement("script");
+		script.src = "/lib/mermaid/mermaid.min.js";
+		script.onload = () =>
+			window.mermaid
+				? resolve(window.mermaid)
+				: reject(new Error("mermaid failed to initialize"));
+		script.onerror = () => reject(new Error("Could not load mermaid"));
+		document.head.append(script);
+	}).catch((err) => {
+		mermaidLoad = null;
+		throw err;
+	});
+	return mermaidLoad;
+}
 function _renderMermaid(source, diagram) {
 	const theme =
 			document.documentElement.dataset.theme === "dark" ? "dark" : "default",
 		renderID = (diagram.renderID || 0) + 1,
 		id = `ahweb-mermaid-${++mermaidID}`;
 	diagram.renderID = renderID;
-	window.mermaid.initialize({
-		startOnLoad: false,
-		securityLevel: "strict",
-		suppressErrorRendering: true,
-		theme,
-	});
-	const promise = window.mermaid
-		.render(id, source)
+	const promise = _loadMermaid()
+		.then((mermaid) => {
+			mermaid.initialize({
+				startOnLoad: false,
+				securityLevel: "strict",
+				suppressErrorRendering: true,
+				theme,
+			});
+			return mermaid.render(id, source);
+		})
 		.then(({ svg }) => {
 			if (diagram.renderID === renderID) diagram.innerHTML = svg;
 			return svg;
@@ -36,6 +51,7 @@ function _renderMermaid(source, diagram) {
 			document.getElementById(id)?.remove();
 			document.getElementById(`d${id}`)?.remove();
 			document.getElementById(`i${id}`)?.remove();
+			if (!window.mermaid) diagram.renderPromise = null;
 			if (diagram.renderID === renderID) {
 				const pre = document.createElement("pre"),
 					code = document.createElement("code");
@@ -195,13 +211,12 @@ function setNotice(id, message) {
 		dismiss.type = "button";
 		dismiss.className = "outline secondary btn-cleanup";
 		dismiss.setAttribute("aria-label", "Dismiss notice");
-		dismiss.innerHTML = '<i data-lucide="x"></i>';
+		dismiss.innerHTML = '<i class="icon icon-x"></i>';
 		dismiss.addEventListener("click", () => setNotice(key, ""));
 		item.append(content, dismiss);
 		eleNoticeList.append(item);
 	}
 	eleNoticeArea.hidden = notices.size === 0;
-	if (window.lucide) window.lucide.createIcons();
 }
 
 window.setNotice = setNotice;
@@ -360,14 +375,19 @@ function startPollSess(f, id) {
 					);
 					if (!response.ok) return;
 					const body = await response.json();
+					const oldEvents = chatInfo(f, id)?.events || [],
+						newEvents = body.events || [];
+					const eventsUnchanged = oldEvents.length === newEvents.length;
 					const updated = updateChat(f, {
 						...body,
 						sessid: id,
 						resetEvents: true,
 					});
 					if (f === cachePath(folder) && id === sessid) {
-						renderReset();
-						renderEvents(body.events || []);
+						if (!eventsUnchanged) {
+							renderReset();
+							renderEvents(newEvents);
+						}
 						renderBusy(updated.busy);
 						renderQueuedPrompts(updated.queued, updated.queued_images || []);
 						renderStats(updated.stats);
@@ -512,7 +532,7 @@ function renderSessList(f) {
 			});
 			remove.className = "outline secondary btn-cleanup";
 			remove.type = "button";
-			remove.innerHTML = '<i data-lucide="x"></i>';
+			remove.innerHTML = '<i class="icon icon-x"></i>';
 			remove.addEventListener("click", async () => {
 				if (!confirm(`Permanently delete this chat?\n\n${s.sessid}`)) return;
 				try {
@@ -574,7 +594,6 @@ function renderSessList(f) {
 		desired.push(emptyText(eleSess, "No chats in this worktree"));
 	}
 	reconcileChildren(eleSess, desired);
-	if (window.lucide) window.lucide.createIcons();
 }
 
 function renderModelList() {
@@ -654,7 +673,7 @@ function renderEvents(list) {
 		button.type = "button";
 		button.title = title;
 		button.setAttribute("aria-label", title);
-		button.innerHTML = '<i data-lucide="copy"></i>';
+		button.innerHTML = '<i class="icon icon-copy"></i>';
 		button.addEventListener("click", async () => {
 			const text = getText();
 			try {
@@ -703,7 +722,7 @@ function renderEvents(list) {
 				rewind.type = "button";
 				rewind.title = "Rewind to this message";
 				rewind.setAttribute("aria-label", rewind.title);
-				rewind.innerHTML = '<i data-lucide="rotate-ccw"></i>';
+				rewind.innerHTML = '<i class="icon icon-rotate-ccw"></i>';
 				rewind.addEventListener("click", () => apiRewind(rewindID, rewind));
 				actions.append(rewind);
 			}
@@ -889,7 +908,7 @@ function renderEvents(list) {
 				open.type = "button";
 				open.title = "Open in new tab";
 				open.setAttribute("aria-label", open.title);
-				open.innerHTML = '<i data-lucide="external-link"></i>';
+				open.innerHTML = '<i class="icon icon-external-link"></i>';
 				diagram.className = "mermaid-diagram";
 				diagram.hidden = true;
 				toggle.addEventListener("click", () => {
@@ -924,7 +943,6 @@ function renderEvents(list) {
 	}
 
 	for (const e of list) _renderEvent(e);
-	if (window.lucide) window.lucide.createIcons();
 	if (chatPinned) eleChat.scrollTop = eleChat.scrollHeight;
 }
 
@@ -989,7 +1007,7 @@ function renderProjectLists() {
 			b.addEventListener("click", () => apiSelectProject(b.dataset.path));
 			remove.className = "outline secondary btn-cleanup";
 			remove.type = "button";
-			remove.innerHTML = '<i data-lucide="x"></i>';
+			remove.innerHTML = '<i class="icon icon-x"></i>';
 			remove.addEventListener("click", async () => {
 				const path = row.dataset.path;
 				if (
@@ -1088,7 +1106,6 @@ function renderProjectLists() {
 	eleBreadcrumbWorktree.textContent = selectedWorktree
 		? selected?.branch || _basename(selectedWorktree)
 		: "(empty)";
-	if (window.lucide) window.lucide.createIcons();
 }
 
 // === api calls
@@ -1101,8 +1118,7 @@ async function apiRewind(rewindID, button) {
 	stopPollSess(f, id);
 	button.disabled = true;
 	button.innerHTML =
-		'<i data-lucide="loader-circle" aria-label="Rewinding"></i>';
-	if (window.lucide) window.lucide.createIcons();
+		'<i class="icon icon-loader-circle" aria-label="Rewinding"></i>';
 	try {
 		const params = new URLSearchParams({
 			folder: f,
@@ -1137,7 +1153,6 @@ async function apiRewind(rewindID, button) {
 	} finally {
 		button.disabled = false;
 		button.innerHTML = icon;
-		if (window.lucide) window.lucide.createIcons();
 	}
 }
 function apiLoadConfig(harnesses) {
@@ -1905,8 +1920,8 @@ $("#prompt-form").addEventListener("submit", async (e) => {
 	const send = $("#send"),
 		sendIcon = send.innerHTML;
 	send.disabled = true;
-	send.innerHTML = '<i data-lucide="loader-circle" aria-label="Sending"></i>';
-	if (window.lucide) window.lucide.createIcons();
+	send.innerHTML =
+		'<i class="icon icon-loader-circle" aria-label="Sending"></i>';
 	elePrompt.value = "";
 	growPrompt();
 	const isNew = !sessid;
@@ -1970,8 +1985,7 @@ $("#stop").addEventListener("click", async (e) => {
 	button.disabled = true;
 	const stopIcon = button.innerHTML;
 	button.innerHTML =
-		'<i data-lucide="loader-circle" aria-label="Stopping"></i>';
-	if (window.lucide) window.lucide.createIcons();
+		'<i class="icon icon-loader-circle" aria-label="Stopping"></i>';
 	try {
 		const r = await fetch(
 			`/api/stop?folder=${enc(f)}&sessid=${enc(id)}&harness=${enc(harness)}`,
@@ -2040,12 +2054,9 @@ collapseBtn.addEventListener("click", () => {
 	collapseBtn.title = label;
 	collapseBtn.setAttribute("aria-label", label);
 	const icon = collapseBtn.querySelector("i");
-	icon.dataset.lucide = open ? "maximize-2" : "minimize-2";
-	if (window.lucide) window.lucide.createIcons();
+	icon.className = `icon icon-${open ? "maximize-2" : "minimize-2"}`;
 });
 
-apiLoadModels();
-window.apiLoadStatus?.()?.then?.(() => apiLoadModels());
 setInterval(() => {
 	apiRefreshWorkspace();
 }, 30_000);

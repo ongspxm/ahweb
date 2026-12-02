@@ -17,7 +17,7 @@
   <link rel="stylesheet" href="/lib/pico/pico.min.css">
   <script>try{var t=localStorage.getItem('theme');if(t)document.documentElement.dataset.theme=t;}catch(e){}</script>
   <script src="/lib/htmx/htmx.min.js"></script>
-  <script src="/lib/lucide/lucide.min.js"></script>
+  <link rel="stylesheet" href="/lib/lucide/icons.css">
   <link rel="stylesheet" href="/lib/xterm/xterm.css">
   <link rel="stylesheet" href="/lib/driver/driver.css">
   <link rel="stylesheet" href="/lib/driver/checklist.css">
@@ -27,6 +27,7 @@
     /* Base and shared helpers */
     :root { font-size: 14px; }
     body { margin: 0; overflow: hidden; }
+    .icon { display: inline-block; width: 1em; height: 1em; flex: 0 0 auto; background-color: currentColor; mask-repeat: no-repeat; mask-position: center; mask-size: contain; -webkit-mask-repeat: no-repeat; -webkit-mask-position: center; -webkit-mask-size: contain; }
     #mobile-breadcrumb { display: none; }
     #panel-sessions, #panel-workspace, #panel-chats { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
     #panel-sessions { gap: .5rem; padding: 1rem; }
@@ -37,7 +38,7 @@
     .worktree-row .btn-item span, .worktree-row .btn-item small { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .btn-item:focus-visible { outline: 2px solid var(--pico-primary); outline-offset: 2px; background: var(--pico-primary); color: var(--pico-primary-inverse); }
     .btn-cleanup { order: -1; display: grid; place-items: center; width: 1.1rem; height: 1.1rem; flex: 0 0 auto; margin: 0; padding: 0; border-radius: 50%; }
-    .btn-cleanup svg { width: .7rem; height: .7rem; }
+    .btn-cleanup .icon { width: .7rem; height: .7rem; }
     .status { display: inline-block; width: .55rem; height: .55rem; flex: 0 0 auto; margin-left: auto; border: 1px solid var(--pico-mark-color); border-radius: 50%; background: var(--pico-mark-background-color); }
     .status.busy { animation: pulse .5s ease-in-out infinite; }
     @keyframes pulse { 50% { opacity: .25; } }
@@ -57,7 +58,7 @@
     #notice-list { display: grid; gap: .35rem; }
     #notice-list article { display: flex; justify-content: space-between; align-items: center; gap: .5rem; margin: 0; padding: .4rem .55rem; }
     #notice-list .error { border-left: .2rem solid var(--pico-del-color); }
-    .title-row > div:last-child svg { width: 1rem; height: 1rem; }
+    .title-row > div:last-child .icon { width: 1rem; height: 1rem; }
     #brand-icon { width: 2rem; height: 2rem; }
     #brand-palette { width: auto; height: 2rem; flex: 0 0 auto; }
     #panel-sessions button, #project-browser button { text-align: left; }
@@ -80,7 +81,7 @@
     #server-status h3 { margin: .75rem 0 .35rem; }
     .status-harnesses { display: grid; gap: .15rem; }
     .status-harness-row { display: flex; align-items: center; gap: .45rem; min-height: 1.4rem; }
-    .status-harness-row svg { width: .9rem; height: .9rem; flex: 0 0 auto; }
+    .status-harness-row .icon { width: .9rem; height: .9rem; }
     .status-harness-row strong { min-width: 6rem; }
     .status-ok { color: var(--pico-ins-color); }
     .status-error, .status-project-error { color: var(--pico-del-color); }
@@ -95,11 +96,18 @@
     .status-project-root summary { display: grid; grid-template-columns: 70% 15% 15%; cursor: pointer; }
     .status-worktrees { margin: .35rem 0 0; font-size: .9em; }
     .status-worktrees td { overflow-wrap: anywhere; }
+    #perf-controls { display: flex; gap: .5rem; margin: .5rem 0; }
+    #perf-controls button { width: auto; margin: 0; }
+    #perf-summary { margin: .35rem 0; }
+    #perf-table { width: 100%; table-layout: fixed; font-size: .9rem; }
+    #perf-table th, #perf-table td { padding: .35rem .5rem; overflow-wrap: anywhere; }
+    #perf-table [data-over-budget="true"] { color: var(--pico-del-color); }
+    #perf-report { max-height: 16rem; overflow: auto; }
 
     /* Workspace and files */
     #workspace-tabs { display: flex; flex: 0 0 auto; justify-content: flex-start; gap: 0; min-height: 3rem; margin-bottom: .5rem; overflow-x: scroll; overflow-y: hidden; border-bottom: 1px solid var(--pico-muted-border-color); }
     #workspace-tabs #workspace-refresh { align-self: center; width: 2rem; height: 2rem; margin: 0 0 0 auto; padding: 0; }
-    #workspace-refresh svg { width: 1rem; height: 1rem; }
+    #workspace-refresh .icon { width: 1rem; height: 1rem; }
     #workspace-tabs button { flex: 0 0 auto; width: auto; margin: 0 0 -1px; padding: .5rem .75rem; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; color: var(--pico-muted-color); }
     #workspace-tabs button[aria-selected="true"] { border-bottom-color: var(--pico-primary); color: var(--pico-primary); }
     #workspace-tabs [data-mobile-panel] { display: none; }
@@ -112,7 +120,9 @@
     .split-resizer:hover::after, .split-resizer:focus-visible::after { height: 3px; background: var(--pico-primary); }
     .git-patch-link { display: block; padding: .5rem .9rem; font-size: .75rem; }
     .git-empty { padding: .9rem; color: var(--pico-muted-color); }
-    .git-entry { display: flex; align-items: center; gap: .7rem; width: 100%; min-height: 3rem; margin: 0; padding: .5rem .9rem; border: 0; border-bottom: 1px solid var(--pico-muted-border-color); border-radius: 0; background: transparent; color: var(--pico-h1-color); text-align: left; }
+    .git-entry-row { display: flex; align-items: center; border-bottom: 1px solid var(--pico-muted-border-color); }
+    .git-stage { flex: 0 0 auto; margin: 0 0 0 .75rem; }
+    .git-entry { display: flex; flex: 1; align-items: center; gap: .7rem; width: 100%; min-height: 3rem; margin: 0; padding: .5rem .9rem; border: 0; border-radius: 0; background: transparent; color: var(--pico-h1-color); text-align: left; }
     .git-entry:hover, .git-entry[aria-pressed="true"] { background: var(--pico-primary-focus); }
     .git-entry > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
     .git-status { flex: 0 0 2ch; background: transparent; }
@@ -129,7 +139,7 @@
     #messages .mermaid-actions { display: flex; justify-content: flex-end; gap: .35rem; }
     #messages .mermaid-toggle { width: auto; margin: 0; padding: .2rem .5rem; font-size: 0.75rem; }
     #messages .mermaid-open { width: auto; margin: 0; padding: .2rem .35rem; line-height: 1; }
-    #messages .mermaid-open svg { width: .75rem; height: .75rem; }
+    #messages .mermaid-open .icon { width: .75rem; height: .75rem; }
     #messages .mermaid-diagram { overflow-x: auto; }
     #messages .mermaid-diagram svg { max-width: 100%; }
     #tab-cli:not([hidden]) { display: flex; flex-direction: column; overflow: hidden; }
@@ -177,7 +187,7 @@
     #messages .tool-row > .t { flex: 1; min-width: 0; }
     #messages .message-actions { display: flex; align-items: center; gap: .5rem; margin-left: auto; }
     #messages .message-actions button { --pico-color: var(--pico-primary-inverse); --pico-border-color: var(--pico-primary-inverse); display: grid; place-items: center; width: 1.5rem; height: 1.5rem; margin: 0; padding: 0; }
-    #messages .message-actions button svg { width: 1rem; height: 1rem; }
+    #messages .message-actions button .icon { width: 1rem; height: 1rem; }
     #messages .tool-actions { gap: 0; }
     #messages .thinking div, #messages article.you div { white-space: pre-wrap; }
     #messages article.thinking, #messages article.events { padding: .25rem .5rem; }
@@ -210,13 +220,13 @@
     #prompt-actions { display: flex; flex: 1 0 100%; justify-content: flex-end; flex-wrap: wrap; gap: .5rem; }
     #adapter-hint { flex: 0 0 100%; margin: 0; color: var(--pico-muted-color); font-size: .75rem; line-height: 1.2; text-align: right; }
     #prompt-actions button { flex: 0 0 auto; width: auto; margin: 0; }
-    #add-project svg, #cleanup-sessions svg, #theme svg, #layout-toggle svg, #actions-toggle svg, #hotkey-hints-toggle svg, #actions-close svg, #prompt-actions svg { width: 1rem; height: 1rem; }
+    #add-project .icon, #cleanup-sessions .icon, #theme .icon, #layout-toggle .icon, #actions-toggle .icon, #hotkey-hints-toggle .icon, #actions-close .icon, #prompt-actions .icon { width: 1rem; height: 1rem; }
     #actions-dialog header { display: flex; justify-content: space-between; align-items: center; }
     #actions-close { display: grid; place-items: center; width: 2rem; height: 2rem; margin: 0; padding: 0; }
     #actions-dialog article { max-height: 80vh; overflow-y: auto; }
     #actions-dialog .action-row { display: flex; justify-content: space-between; gap: 2rem; width: 100%; margin: 0; padding: .4rem; text-align: left; }
     #actions-dialog .action-row small { color: var(--pico-muted-color); }
-    #send:disabled svg, #stop:disabled svg { animation: spin 1s linear infinite; }
+    #send:disabled .icon, #stop:disabled .icon { animation: spin 1s linear infinite; }
     #stats-bar { display: flex; align-items: center; flex-direction: row-reverse; }
 
     /* Desktop layout */
@@ -277,12 +287,12 @@
         <img id="brand-icon" alt="Site icon">
       </div>
       <div>
-        <button id="add-project" class="outline secondary" type="button" aria-label="Add project" title="Add project"><i data-lucide="folder-plus"></i></button>
-        <button id="layout-toggle" class="outline secondary" type="button" aria-label="Swap panel layout" title="Swap panel layout"><i data-lucide="arrow-left-right"></i></button>
-        <button id="theme" class="outline secondary" type="button" aria-label="Switch theme"><i data-lucide="moon"></i></button>
-        <button id="cleanup-sessions" class="outline secondary" type="button" aria-label="Delete old sessions" title="Delete old sessions"><i data-lucide="trash-2"></i></button>
-        <button id="actions-toggle" class="outline secondary" type="button" aria-label="Actions" title="Actions"><i data-lucide="settings"></i></button>
-        <button id="hotkey-hints-toggle" class="outline secondary" type="button" aria-label="Show hotkey hints" title="Show hotkey hints" aria-pressed="false"><i data-lucide="circle-help"></i></button>
+        <button id="add-project" class="outline secondary" type="button" aria-label="Add project" title="Add project"><i class="icon icon-folder-plus"></i></button>
+        <button id="layout-toggle" class="outline secondary" type="button" aria-label="Swap panel layout" title="Swap panel layout"><i class="icon icon-arrow-left-right"></i></button>
+        <button id="theme" class="outline secondary" type="button" aria-label="Switch theme"><i class="icon icon-moon"></i></button>
+        <button id="cleanup-sessions" class="outline secondary" type="button" aria-label="Delete old sessions" title="Delete old sessions"><i class="icon icon-trash-2"></i></button>
+        <button id="actions-toggle" class="outline secondary" type="button" aria-label="Actions" title="Actions"><i class="icon icon-settings"></i></button>
+        <button id="hotkey-hints-toggle" class="outline secondary" type="button" aria-label="Show hotkey hints" title="Show hotkey hints" aria-pressed="false"><i class="icon icon-circle-help"></i></button>
       </div>
     </div>
     <small id="hotkey-hints-legend" hidden></small>
@@ -321,7 +331,7 @@
       <button type="button" data-workspace-tab="tab-git" aria-controls="tab-git" aria-selected="false">Git</button>
       <button type="button" data-workspace-tab="tab-cli" aria-controls="tab-cli" aria-selected="false">CLI <span id="cli-status" class="status" role="img" aria-label="CLI connected" hidden></span></button>
       <button type="button" data-workspace-tab="tab-status" aria-controls="tab-status" aria-selected="false">Status <span id="status-update" class="status" role="img" aria-label="Update available" hidden></span></button>
-      <button id="workspace-refresh" type="button" aria-label="Refresh workspace" title="Refresh workspace"><i data-lucide="refresh-cw" aria-hidden="true"></i></button>
+      <button id="workspace-refresh" type="button" aria-label="Refresh workspace" title="Refresh workspace"><i class="icon icon-refresh-cw" aria-hidden="true"></i></button>
     </nav>
     <div id="tab-files" class="workspace-pane" role="tabpanel" aria-label="Files" hidden>
       <div id="files-layout">
@@ -346,6 +356,17 @@
     <div id="tab-status" class="workspace-pane" role="tabpanel" aria-label="Status" hidden>
       <button id="status-refresh" type="button" class="outline secondary">Refresh status</button>
       <div id="server-status" aria-live="polite">Loading status…</div>
+      <section aria-label="Performance">
+        <h3>Perf</h3>
+        <small>Budgets are starting targets for local review.</small>
+        <div id="perf-controls">
+          <button id="perf-refresh" type="button" class="outline secondary">Refresh perf</button>
+          <button id="perf-copy" type="button" class="outline secondary">Copy report</button>
+        </div>
+        <p id="perf-summary" role="status">Refresh to sample browser and server metrics.</p>
+        <div id="perf-view"></div>
+        <pre id="perf-report" hidden></pre>
+      </section>
     </div>
     <div id="tab-cli" class="workspace-pane" role="tabpanel" aria-label="CLI" hidden>
       <div id="cli-terminal"></div>
@@ -379,7 +400,7 @@
       <form id="prompt-form">
         <div id="queued-wrap" hidden>
           <blockquote id="queued-prompts" aria-label="Queued messages"></blockquote>
-          <button id="unqueue" class="outline secondary btn-cleanup" type="button" aria-label="Unqueue message" title="Unqueue message"><i data-lucide="x"></i></button>
+          <button id="unqueue" class="outline secondary btn-cleanup" type="button" aria-label="Unqueue message" title="Unqueue message"><i class="icon icon-x"></i></button>
         </div>
         <div id="prompt-wrap">
           <textarea id="prompt" name="prompt" rows="2" autocomplete="off" placeholder="Send prompt"></textarea>
@@ -394,12 +415,12 @@
           <div id="prompt-actions">
             <input id="prompt-images" type="file" accept="image/*" multiple>
             <small id="adapter-hint">if adapter seems to be stuck, just spam refresh to help clean the state</small>
-            <button id="add-image" class="secondary" type="button" aria-label="Add images" title="Add images"><i data-lucide="image-plus"></i></button>
-            <button id="save-defaults" class="secondary" type="button" aria-label="Save model and reasoning as defaults" title="Set default model"><i data-lucide="save"></i></button>
-            <button id="send" type="submit" aria-label="Send" title="Send"><i data-lucide="send"></i></button>
-            <button id="refresh" class="secondary" type="button" aria-label="Refresh" title="Refresh"><i data-lucide="refresh-cw"></i></button>
-            <button id="stop" class="secondary" type="button" aria-label="Stop" title="Stop"><i data-lucide="square"></i></button>
-            <button id="collapse-all" class="secondary" type="button" aria-label="Expand all" title="Expand all"><i data-lucide="maximize-2"></i></button>
+            <button id="add-image" class="secondary" type="button" aria-label="Add images" title="Add images"><i class="icon icon-image-plus"></i></button>
+            <button id="save-defaults" class="secondary" type="button" aria-label="Save model and reasoning as defaults" title="Set default model"><i class="icon icon-save"></i></button>
+            <button id="send" type="submit" aria-label="Send" title="Send"><i class="icon icon-send"></i></button>
+            <button id="refresh" class="secondary" type="button" aria-label="Refresh" title="Refresh"><i class="icon icon-refresh-cw"></i></button>
+            <button id="stop" class="secondary" type="button" aria-label="Stop" title="Stop"><i class="icon icon-square"></i></button>
+            <button id="collapse-all" class="secondary" type="button" aria-label="Expand all" title="Expand all"><i class="icon icon-maximize-2"></i></button>
           </div>
         </div>
         <div id="stats-bar">
@@ -438,13 +459,12 @@
   </dialog>
   <dialog id="actions-dialog">
     <article>
-      <header><strong>Actions</strong><button id="actions-close" class="outline secondary" type="button" aria-label="Close actions" title="Close actions"><i data-lucide="x"></i></button></header>
+      <header><strong>Actions</strong><button id="actions-close" class="outline secondary" type="button" aria-label="Close actions" title="Close actions"><i class="icon icon-x"></i></button></header>
       <small>Esc to close dialog</small>
       <div id="actions-list"></div>
       <footer><label for="hotkey-leader">Leader (press a key combination)</label><input id="hotkey-leader" readonly aria-label="Leader shortcut"></footer>
     </article>
   </dialog>
-  <script src="/lib/mermaid/mermaid.min.js"></script>
   <script type="module" src="/app_hotkey.js"></script>
   <script type="module" src="/app_files.js"></script>
   <script type="module" src="/app_git.js"></script>

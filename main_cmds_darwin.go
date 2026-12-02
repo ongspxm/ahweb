@@ -93,12 +93,16 @@ func serviceRestart() error {
 	}
 	servicePlist := filepath.Join(account.HomeDir, "Library", "LaunchAgents", serviceLabel+".plist")
 	if _, err := os.Stat(servicePlist); os.IsNotExist(err) {
-		fmt.Println("run ahweb install")
-		return nil
+		return errNotInstalled
 	} else if err != nil {
 		return err
 	}
-	return runServiceManager("launchctl", "kickstart", "-k", "gui/"+account.Uid+"/"+serviceLabel)
+	gui := "gui/" + account.Uid
+	if err := runServiceManager("launchctl", "print", gui+"/"+serviceLabel); err != nil {
+		// Not loaded (e.g. an interrupted install left it booted out).
+		return runServiceManager("launchctl", "bootstrap", gui, servicePlist)
+	}
+	return runServiceManager("launchctl", "kickstart", "-k", gui+"/"+serviceLabel)
 }
 
 func serviceUninstall() error {

@@ -40,10 +40,17 @@ window.apiLoadGit = async (folder) => {
 			return;
 		}
 		for (const file of body.files) {
-			const button = document.createElement("button"),
+			const row = document.createElement("div"),
+				checkbox = document.createElement("input"),
+				button = document.createElement("button"),
 				status = document.createElement("code"),
 				path = document.createElement("span"),
 				code = file.status || "";
+			row.className = "git-entry-row";
+			checkbox.type = "checkbox";
+			checkbox.className = "git-stage";
+			checkbox.setAttribute("aria-label", `Stage ${file.path}`);
+			checkbox.checked = code[0] !== " " && code[0] !== "?";
 			button.type = "button";
 			button.className = "git-entry";
 			button.setAttribute("aria-pressed", "false");
@@ -60,6 +67,29 @@ window.apiLoadGit = async (folder) => {
 							: "modified";
 			path.textContent = file.path;
 			button.append(status, path);
+			checkbox.addEventListener("change", async () => {
+				const checked = checkbox.checked;
+				checkbox.disabled = true;
+				try {
+					const params = new URLSearchParams({
+						folder,
+						file: file.path,
+						stage: checked ? "1" : "0",
+					});
+					const response = await fetch(`/api/git?${params}`, {
+						method: "POST",
+					});
+					const body = await response.json();
+					if (!response.ok)
+						throw new Error(body.error || "Could not update staged changes");
+					if (request === gitListRequest) await window.apiLoadGit(folder);
+				} catch (err) {
+					if (request !== gitListRequest) return;
+					checkbox.checked = !checked;
+					checkbox.disabled = false;
+					window.setNotice("error", err.message);
+				}
+			});
 			button.addEventListener("click", () => {
 				eleGitFiles
 					.querySelectorAll(".git-entry[aria-pressed='true']")
@@ -69,7 +99,8 @@ window.apiLoadGit = async (folder) => {
 				button.setAttribute("aria-pressed", "true");
 				_loadDiff(file.path);
 			});
-			eleGitFiles.append(button);
+			row.append(checkbox, button);
+			eleGitFiles.append(row);
 		}
 	} catch (err) {
 		if (request === gitListRequest) {

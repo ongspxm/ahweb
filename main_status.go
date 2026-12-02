@@ -2,8 +2,12 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log"
 	"net/http"
+	"os"
+	"path/filepath"
 	"runtime/debug"
 	"sort"
 	"strings"
@@ -19,7 +23,24 @@ func (a *app) handleStatus(w http.ResponseWriter, r *http.Request) {
 		apiMethodNotAllowed(w)
 		return
 	}
-	a.loadModels()
+
+	// list models (parallel)
+	modelsResult := make(chan struct{})
+	go func() {
+		a.loadModels()
+		close(modelsResult)
+	}()
+
+	// get update version (parallel)
+	type updateResult struct {
+		version, latest, notice string
+		failed                  bool
+	}
+	updateResultChan := make(chan updateResult, 1)
+	go func() {
+		version, latest, notice, failed := checkUpdateNotice(&http.Client{Timeout: 3 * time.Second})
+		updateResultChan <- updateResult{version, latest, notice, failed}
+	}()
 
 	type statusHarness struct {
 		Name      string `json:"name"`
@@ -36,7 +57,12 @@ func (a *app) handleStatus(w http.ResponseWriter, r *http.Request) {
 		Error     string           `json:"error,omitempty"`
 		Worktrees []statusWorktree `json:"worktrees"`
 	}
+	type statusCLI struct {
+		Folder string `json:"folder"`
+		PID    int    `json:"pid"`
+	}
 
+	// list adapters
 	a.mu.Lock()
 	roots := strings.FieldsFunc(a.config.GitRootRealDirs, func(r rune) bool { return r == '\n' || r == '\r' })
 	pollStatus := a.pollStatus
@@ -57,6 +83,20 @@ func (a *app) handleStatus(w http.ResponseWriter, r *http.Request) {
 	a.mu.Unlock()
 	sort.Slice(harnesses, func(i, j int) bool { return harnesses[i].Name < harnesses[j].Name })
 
+	// list cli sessions
+	a.cliMu.Lock()
+	activeCLI := make([]statusCLI, 0, len(a.cliSessions))
+	for folder, session := range a.cliSessions {
+		session.mu.Lock()
+		if !session.closed && session.cmd.Process != nil {
+			activeCLI = append(activeCLI, statusCLI{Folder: folder, PID: session.cmd.Process.Pid})
+		}
+		session.mu.Unlock()
+	}
+	a.cliMu.Unlock()
+	sort.Slice(activeCLI, func(i, j int) bool { return activeCLI[i].Folder < activeCLI[j].Folder })
+
+	// list projects
 	projects := make([]statusProject, 0, len(roots))
 	for _, root := range roots {
 		project := statusProject{Root: root, Worktrees: []statusWorktree{}}
@@ -72,7 +112,9 @@ func (a *app) handleStatus(w http.ResponseWriter, r *http.Request) {
 		}
 		projects = append(projects, project)
 	}
-	version, latest, notice, updateCheckFailed := checkUpdateNotice(&http.Client{Timeout: 3 * time.Second})
+
+	<-modelsResult
+	update := <-updateResultChan
 	apiWriteJSON(w, http.StatusOK, struct {
 		Version           string          `json:"version"`
 		Latest            string          `json:"latest"`
@@ -80,14 +122,15 @@ func (a *app) handleStatus(w http.ResponseWriter, r *http.Request) {
 		UpdateCommand     string          `json:"update_command"`
 		UpdateCheckFailed bool            `json:"update_check_failed"`
 		PollStatus        string          `json:"poll_status"`
+		ActiveCLI         []statusCLI     `json:"active_cli"`
 		Harnesses         []statusHarness `json:"harnesses"`
 		Projects          []statusProject `json:"projects"`
-	}{Version: version, Latest: latest, Update: notice, UpdateCommand: updateCommand, UpdateCheckFailed: updateCheckFailed, PollStatus: pollStatus, Harnesses: harnesses, Projects: projects})
+	}{Version: update.version, Latest: update.latest, Update: update.notice, UpdateCommand: updateCommand, UpdateCheckFailed: update.failed, PollStatus: pollStatus, ActiveCLI: activeCLI, Harnesses: harnesses, Projects: projects})
 }
 
 const (
 	updateCheckURL = "https://proxy.golang.org/github.com/ongspxm/ahweb/@latest"
-	updateCommand  = "go install github.com/ongspxm/ahweb@latest && ahweb install && ahweb restart"
+	updateCommand  = "go install github.com/ongspxm/ahweb@latest && ahweb restart"
 )
 
 func checkUpdateNotice(client *http.Client) (current, latest, notice string, failed bool) {
@@ -129,11 +172,28 @@ func (a *app) handleUpdate(w http.ResponseWriter, r *http.Request) {
 		apiMethodNotAllowed(w)
 		return
 	}
-	cmd := exec.Command("sh", "-c", updateCommand)
+	exe, err := os.Executable()
+	if err != nil {
+		apiWriteJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+
+	cmd := exec.Command("go", "install", "github.com/ongspxm/ahweb@latest")
+	cmd.Env = append(os.Environ(), "GOBIN="+filepath.Dir(exe))
 	if err := cmd.Start(); err != nil {
 		apiWriteJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
-	go func() { _ = cmd.Wait() }()
+	go func() {
+		if err := cmd.Wait(); err != nil {
+			log.Printf("update go install failed: %v", err)
+			return
+		}
+		if err := serviceRestart(); errors.Is(err, errNotInstalled) {
+			log.Printf("update installed new binary at %s; service not installed, restart manually", exe)
+		} else if err != nil {
+			log.Printf("update restart failed: %v", err)
+		}
+	}()
 	apiWriteJSON(w, http.StatusAccepted, map[string]string{"status": "update started"})
 }

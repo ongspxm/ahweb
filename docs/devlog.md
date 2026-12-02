@@ -8,12 +8,87 @@ okay to split multiline, one point one line. (look at past entry for eg)
 states: TODO for new, DONE for completed, PARK for putting the entry on hold. REJECT for dun fix.
 ORDER: older entries at the bottom
 
+## 2026-12-02 DONE. Codex. show command output
+why. Command tool content shows item JSON, burying command output.
+fix. adapters/codex/adapter.go uses aggregatedOutput for command tool content and skips other item fields.
+verify. go build ./..., git diff --check, and port 18765 API prompt/events check pass; tool_start and tool_end content equal command output.
+
+## 2026-12-02 TODO. grok. add Grok Build adapter
+why. Grok Build CLI is installed (`grok 2.0.7`, public `1.0.98`), but ahweb does not expose its sessions.
+dig. `grok agent stdio` supports ACP. Grok stores session metadata and update logs under `$GROK_HOME/sessions/<encoded-cwd>/<session-id>/`.
+shape.
+- api: add `adapters/grok/adapter.go`. Use ACP for session control, model/reasoning options, prompts, and streamed events. Read `summary.json` for session metadata and parent IDs; verify whether ACP load returns full history, else parse `updates.jsonl`.
+- api: probe image prompts, cancellation, steering, rewind, and delete. Keep unverified controls unsupported.
+- api: register Grok in `main.go`. Update README feature matrix.
+check. test ACP create/load/history/prompt/stop with disposable session; `go test ./...`, `go build ./...`, and side-port `/api/list` + `/api/events` + `/api/prompt` checks.
+
+## 2026-12-02 DONE. webui/api. stage git changes
+why. Git pane only showed diffs, so users could not stage changes.
+api. POST /api/git?folder=...&file=...&stage=0|1 stages or unstages the full file while preserving working-tree content.
+webui. Add checkbox per file. Checked means fully staged; unchecked means unstaged or partially staged.
+verify. go test ./..., go build ./..., node --check web/app_git.js, git diff --cached --check, pre-commit hooks, and side-port API stage/unstage check pass. Unstage preserved newer working-tree content.
+
+## 2026-12-01 DONE. status. list active CLI shells
+why. Status tab should show active web terminal shells.
+api. Add active_cli rows with folder and PID to GET /api/status, snapshot cliSessions safely.
+webui. Show Active CLI section with folder and PID; show empty state when none run.
+docs. Update README status API response.
+verify. go test ./..., go build ./..., node --check web/app_status.js, git diff --check pass. Endpoint test returns live shell and filters closed shell.
+
 migration means we use a clean devlog.md will all these frontmatter copied over
 and save the old one as YYYYMMDD-devlog.md where YYYYMMDD is the most recent date of that file.
 NOTE: when migrating, we move over the TODO and PARK notes (MOVE not COPY)
 
 potential backlog:
 - fork
+
+## 2026-12-01 DONE. copilot. drop session-store.db, read session-state files only
+why. Copilot CLI pauses indexing into `~/.copilot/session-store.db` -> stale/empty DB hid recent parent + child sessions from `/api/list` and missed usage.
+now. drop SQLite/`go-sqlite3`; `ListSessions`, `Poll`, and `Delete` use `session-state/<id>/` (`workspace.yaml` + `events.jsonl`) only.
+shape. `adapters/copilot/adapter.go` removes `copilotDB()`, reads `workspace.yaml` (needs `events.jsonl` to skip empty ACP probes) + `copilotChildren(id)`, computes cost from `session.usage_record` (`copilotUsage.totalNanoAiu`) with `session.usage_checkpoint` fallback, and deletes `session-state/<id>` directly. `README.md`, `go.mod`/`go.sum`, `main_session_test.go`.
+verify. `go test -race -count=1 ./...`, `go build ./...`, `go vet ./...`, side-port `/api/list` + `/api/events?start_from=-1` returned parent `17ea7931-b68b-43fe-9f79-fb8f4190ecb1` (200 events, cost 0.84160215) + child `852d2f7a-7623-4f02-80c0-27fc962fce97` (135 events, cost 0.5531346).
+
+## 2026-12-01 DONE. api/cmds. install over binary and restart on /api/update
+why. POST /api/update ran "ahweb install" -> launchctl bootout killed running process mid-update, left launchd unloaded.
+now. install over running binary via GOBIN, then restart service in-process (skip install)..
+
+## 2026-12-02 DONE. webui/api. perf tab and budget panel
+why. Tailscale/mobile feels slow, but localhost hides it. Perf panel and budgets show where time goes.
+now. UI/API show no client vitals, endpoint times, or adapter latency.
+shape.
+- api: add small ring buffer; expose endpoint p50/p95/last ms and payload bytes at `GET /api/perf`. Track adapter calls (`ListSessions`, `Connect`, `Poll`, `SendPrompt`), poll queue wait, Go heap, and goroutine count.
+- webui: add `Perf` tab or Status section. Sample Navigation/Resource timing, Long Tasks (>50ms), worst input delay (INP), and `#messages` count. Show Actual vs Budget table and copyable report.
+constraint. Keep overhead near zero. No chart/telemetry libs. Sample on demand or use ring buffer.
+check. `go test -race ./...`, `go build ./...`, `node --check web/app_status.js`, and `git diff --check` pass; live `GET /api/perf` returns 200.
+
+## 2026-12-01 DONE. webui. lazy-load mermaid.min.js
+why. `mermaid.min.js` is 2.7 MB (67% of `web/lib`) and loads on every page, even when no diagram appears.
+now. `web/index.html` loads Mermaid up front. `web/app_harness.js` starts it on page load.
+shape. Remove script and startup init. Add cached `_loadMermaid()` call in `_renderMermaid()`, used by Diagram toggle, open-in-new-tab, and theme changes on open diagrams. Clear promise on error so load can retry.
+
+## 2026-12-01 DONE. api. static asset ETag, Cache-Control, and gzip
+why. `embed.FS` has zero `ModTime`. `http.FileServer` sends no `ETag` or `Last-Modified`, so repeat loads resend ~4 MB over Tailscale/mobile.
+now. `main.go` serves embedded `web/*` with no cache headers or compression.
+shape. `main_static.go` hashes assets at startup. It sends strong `ETag` and `304 Not Modified` for matching `If-None-Match`, sets `/lib/*` to `Cache-Control: public, max-age=86400`, sets `/`, `index.html`, and `app*.js` to `no-cache`, and gzips `.html`, `.js`, `.css`, and `.svg` when client accepts gzip.
+
+## 2026-12-01 DONE. api/webui. deduplicate and parallelize status and model loading
+why. Page load calls `/api/status` and `/api/models` twice. Each status call waits on 7 adapter `GetModels()` CLIs and a blocking 3s `proxy.golang.org` fetch.
+now. `app_status.js` owns status loading; adapter model calls run concurrently, while model loading, `gitDirs()`, and update lookup overlap in `handleStatus`.
+shape.
+- webui: remove duplicate startup calls from `web/app_harness.js`.
+- api: run `a.loadModels()` across adapters in parallel. Run `loadModels()`, `gitDirs()`, and `checkUpdateNotice()` together in `handleStatus`.
+verify. `go test -race ./...`, `go build ./...`, `node --check web/app_harness.js`, `git diff --check` pass.
+
+## 2026-12-01 DONE. webui. replace lucide.min.js with CSS mask icons
+why. `lucide.min.js` is 613 KB for 24 icons. `window.lucide.createIcons()` replaces DOM nodes every poll.
+now. `web/index.html` loads Lucide. `web/app_harness.js`, `web/app_files.js`, `web/app_status.js`, and `web/app.js` call `createIcons()` on `<i data-lucide="...">`.
+shape. Delete `web/lib/lucide/lucide.min.js` and all `createIcons()` calls. Add `web/lib/lucide/icons.css` with 24 Lucide SVG `mask-image` rules. Add base `.icon` styles in `web/index.html`; use `background-color: currentColor`. Change icons and CSS selectors in `web/index.html` and `web/app*.js` to `<i class="icon icon-<name>">`. Keep `aria-label` and `aria-hidden`.
+verify. `go build ./...`, `go test ./...`, JS syntax, pre-commit, 24/24 icon rule coverage, and headless Chrome computed masks passed. WebUI review passed.
+
+## 2026-12-01 DONE. webui. skip unchanged 5s history wipe
+why. 5s after busy ends, `start_from=-1` poll clears `#messages` and reruns `micromark`, even when events did not change.
+fix. `web/app_harness.js` skips `renderReset()` and `renderEvents()` when fetched event count matches cached count. `updateChat()` still refreshes cache and stats.
+verify. `go test ./...`, `go build ./...`, and `node --check web/app_harness.js` pass. Chrome check `/tmp/skip-history-check.log` shows same node on unchanged history, new node on changed history, updated stats, and updated cache.
 
 ## 2026-12-01 DONE. webui. sync CLI after worktree swap
 why. project/worktree selection changes #directory.value in code, which does not emit change; CLI keeps old worktree active.

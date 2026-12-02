@@ -5,6 +5,8 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"os"
+	"os/exec"
 	"strings"
 	"testing"
 )
@@ -46,7 +48,10 @@ func TestCheckUpdateShouldReportLatestError(t *testing.T) {
 }
 
 func TestStatusAPIShouldIncludeUpdateCheckFields(t *testing.T) {
-	a := &app{}
+	a := &app{cliSessions: map[string]*cliSession{
+		"/work/active": {cmd: &exec.Cmd{Process: &os.Process{Pid: 123}}},
+		"/work/closed": {cmd: &exec.Cmd{Process: &os.Process{Pid: 456}}, closed: true},
+	}}
 	res := testRequest(a.handleStatus, http.MethodGet, "/api/status", "")
 	if res.Code != http.StatusOK {
 		t.Fatalf("status = %d, want %d", res.Code, http.StatusOK)
@@ -56,6 +61,10 @@ func TestStatusAPIShouldIncludeUpdateCheckFields(t *testing.T) {
 		UpdateCheckFailed *bool  `json:"update_check_failed"`
 		UpdateCommand     string `json:"update_command"`
 		Update            string `json:"update"`
+		ActiveCLI         []struct {
+			Folder string `json:"folder"`
+			PID    int    `json:"pid"`
+		} `json:"active_cli"`
 	}
 	if err := json.Unmarshal(res.Body.Bytes(), &body); err != nil {
 		t.Fatal(err)
@@ -66,8 +75,11 @@ func TestStatusAPIShouldIncludeUpdateCheckFields(t *testing.T) {
 	if body.UpdateCheckFailed == nil {
 		t.Fatal("response is missing update_check_failed")
 	}
-	if body.UpdateCommand != "go install github.com/ongspxm/ahweb@latest && ahweb install && ahweb restart" {
+	if body.UpdateCommand != "go install github.com/ongspxm/ahweb@latest && ahweb restart" {
 		t.Fatalf("update_command = %q", body.UpdateCommand)
+	}
+	if len(body.ActiveCLI) != 1 || body.ActiveCLI[0].Folder != "/work/active" || body.ActiveCLI[0].PID != 123 {
+		t.Fatalf("active_cli = %+v, want active shell only", body.ActiveCLI)
 	}
 	if body.Update != "" {
 		if !strings.HasPrefix(body.Update, "Update available: ") {

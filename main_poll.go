@@ -17,6 +17,7 @@ type pollJob struct {
 	// pollJobsDone tracks completion for a job or poll cycle.
 	pollJobsDone *sync.WaitGroup
 	session      *harness.Session
+	queuedAt     time.Time
 
 	deleteResult        chan error
 	deletePreviewTstamp int64
@@ -40,6 +41,7 @@ func (a *app) pollLoop() {
 
 func (a *app) pollSession(job pollJob) {
 	defer job.pollJobsDone.Done()
+	a.perfQueueWait(job.queuedAt)
 	s := job.session
 	s.OpMu.Lock()
 	defer s.OpMu.Unlock()
@@ -93,8 +95,13 @@ func (a *app) pollSession(job pollJob) {
 		var err error
 		if adp == nil {
 			err = errors.New("session adapter is unavailable")
-		} else if err = adp.Connect(s, false); err == nil {
-			err = adp.Rewind(s, job.rewindTargetMsgID)
+		} else {
+			connectStarted := time.Now()
+			err = adp.Connect(s, false)
+			a.perfCall("adapter", s.Harness+".Connect", connectStarted)
+			if err == nil {
+				err = adp.Rewind(s, job.rewindTargetMsgID)
+			}
 		}
 
 		if err != nil {
@@ -122,7 +129,11 @@ func (a *app) pollSession(job pollJob) {
 
 	// connect to make sure session is alive
 	adp := a.adapters[s.Harness]
-	if err := adp.Connect(s, !s.GetIsBusy() && doFullHistory); err != nil {
+	connectStarted := time.Now()
+	connectErr := adp.Connect(s, !s.GetIsBusy() && doFullHistory)
+	a.perfCall("adapter", s.Harness+".Connect", connectStarted)
+	if connectErr != nil {
+		err := connectErr
 		log.Printf("adapter.connect(%s, %s) failed: %v", s.Harness, s.ID, err)
 		s.Mu.Lock()
 		s.Events = append(s.Events, harness.Event{Type: harness.EventError, Content: err.Error(), TimestampMs: time.Now().UnixMilli()})
@@ -154,7 +165,9 @@ func (a *app) pollSession(job pollJob) {
 			return
 		}
 	}
+	pollStarted := time.Now()
 	pollErr := adp.Poll(s)
+	a.perfCall("adapter", s.Harness+".Poll", pollStarted)
 	if pollErr != nil {
 		log.Printf("adapter.poll(%s, %s) failed: %v", s.Harness, s.ID, pollErr)
 		s.Mu.Lock()
@@ -219,7 +232,10 @@ func (a *app) sendQueued(s *harness.Session, adp harness.Adapter) {
 	s.SendingMsg, s.SendingImages = msg, imgs
 	s.Mu.Unlock()
 
-	if err := adp.SendPrompt(s); err != nil {
+	sendStarted := time.Now()
+	err := adp.SendPrompt(s)
+	a.perfCall("adapter", s.Harness+".SendPrompt", sendStarted)
+	if err != nil {
 		log.Printf("adapter.send_prompt(%s, %s) failed: %v", s.Harness, s.ID, err)
 		s.Mu.Lock()
 		if errors.Is(err, harness.ErrPromptRejected) {
@@ -385,7 +401,8 @@ func (a *app) cleanupLoop() {
 		var pollJobsDone sync.WaitGroup
 		for _, s := range sessions {
 			pollJobsDone.Add(1)
-			a.pollJobs <- pollJob{session: s, pollJobsDone: &pollJobsDone}
+			queuedAt := time.Now()
+			a.pollJobs <- pollJob{session: s, pollJobsDone: &pollJobsDone, queuedAt: queuedAt}
 		}
 		pollJobsDone.Wait()
 

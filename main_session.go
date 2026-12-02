@@ -53,7 +53,9 @@ func (a *app) sessionLocked(folder, harnessName, sessID string) *harness.Session
 func (a *app) listFolderSessions(folder string) error {
 	var listErrors []error
 	for name, adapter := range a.adapters {
+		started := time.Now()
 		listed, err := adapter.ListSessions(folder)
+		a.perfCall("adapter", name+".ListSessions", started)
 		if err != nil {
 			log.Printf("adapter.list(%s, %s) failed: %v", name, folder, err)
 			listErrors = append(listErrors, fmt.Errorf("%s: %w", name, err))
@@ -289,7 +291,7 @@ func (a *app) handleRewind(w http.ResponseWriter, r *http.Request) {
 	result, done := make(chan error, 1), &sync.WaitGroup{}
 	done.Add(1)
 	select {
-	case a.pollJobs <- pollJob{session: s, pollJobsDone: done, rewindResult: result, rewindTargetMsgID: rewindID}:
+	case a.pollJobs <- pollJob{session: s, pollJobsDone: done, rewindResult: result, rewindTargetMsgID: rewindID, queuedAt: time.Now()}:
 	case <-r.Context().Done():
 		done.Done()
 		s.Mu.Lock()
@@ -569,23 +571,38 @@ func (a *app) handlePrompt(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *app) loadModels() {
+	type modelResult struct {
+		name   string
+		models map[string]harness.Model
+		err    error
+	}
+	results := make(chan modelResult, len(a.adapters))
 	for name, adapter := range a.adapters {
-		models, err := adapter.GetModels()
-		if err != nil {
-			log.Printf("adapter.models(%s) failed: %v", name, err)
-			a.mu.Lock()
-			if a.models != nil {
-				delete(a.models, name)
-			}
-			a.mu.Unlock()
+		go func(name string, adapter harness.Adapter) {
+			models, err := adapter.GetModels()
+			results <- modelResult{name: name, models: models, err: err}
+		}(name, adapter)
+	}
+	loaded := make([]modelResult, 0, len(a.adapters))
+	for range a.adapters {
+		result := <-results
+		if result.err != nil {
+			log.Printf("adapter.models(%s) failed: %v", result.name, result.err)
+		}
+		loaded = append(loaded, result)
+	}
+
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, result := range loaded {
+		if result.err != nil {
+			delete(a.models, result.name)
 			continue
 		}
-		a.mu.Lock()
 		if a.models == nil {
 			a.models = make(map[string]map[string]harness.Model)
 		}
-		a.models[name] = models
-		a.mu.Unlock()
+		a.models[result.name] = result.models
 	}
 }
 
@@ -594,7 +611,10 @@ func (a *app) handleModels(w http.ResponseWriter, r *http.Request) {
 		apiMethodNotAllowed(w)
 		return
 	}
-	if len(a.models) == 0 {
+	a.mu.Lock()
+	needsLoad := len(a.models) == 0
+	a.mu.Unlock()
+	if needsLoad {
 		a.loadModels()
 	}
 	result := make(map[string]map[string][]string, len(a.adapters))

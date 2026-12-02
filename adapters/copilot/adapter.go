@@ -2,7 +2,6 @@ package copilot
 
 import (
 	"bufio"
-	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -12,14 +11,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/ongspxm/ahweb/harness"
 	"github.com/ongspxm/ahweb/internal/processgroup"
-
-	_ "github.com/mattn/go-sqlite3"
 )
 
 // === adapter admin fns
@@ -182,30 +180,95 @@ func (*Adapter) GetModels() (map[string]harness.Model, error) {
 }
 
 func (*Adapter) ListSessions(realFolder string) ([]harness.SessionLite, error) {
-	db, err := copilotDB()
-	if err != nil {
-		if os.IsNotExist(err) {
-			return []harness.SessionLite{}, nil
+	_parseTimestampMs := func(values ...string) int64 {
+		for _, value := range values {
+			if stamp, err := time.Parse(time.RFC3339Nano, value); err == nil {
+				return stamp.UnixMilli()
+			}
 		}
-		return nil, fmt.Errorf("could not open Copilot session store: %w", err)
+		return 0
 	}
-	defer db.Close()
-
-	rows, err := db.Query(`
-		SELECT id, cwd, COALESCE(summary, ''), COALESCE(created_at, ''), COALESCE(updated_at, '')
-		FROM sessions WHERE cwd = ? ORDER BY updated_at DESC`, realFolder)
-	if err != nil {
-		return nil, fmt.Errorf("could not list Copilot sessions: %w", err)
+	_parseWorkspaceYAML := func(raw string) (id, cwd, summary, created, updated string) {
+		lines := strings.Split(strings.ReplaceAll(raw, "\r\n", "\n"), "\n")
+		for i := 0; i < len(lines); i++ {
+			line := lines[i]
+			if line == "" || strings.HasPrefix(line, " ") || strings.HasPrefix(line, "\t") {
+				continue
+			}
+			key, val, ok := strings.Cut(line, ":")
+			if !ok {
+				continue
+			}
+			val = strings.TrimSpace(val)
+			switch key {
+			case "id":
+				id = val
+			case "cwd":
+				cwd = val
+			case "created_at":
+				created = val
+			case "updated_at":
+				updated = val
+			case "name":
+				switch {
+				case val == "|-" || val == "|" || val == ">-" || val == ">":
+					var block []string
+					for i+1 < len(lines) && (lines[i+1] == "" || strings.HasPrefix(lines[i+1], "  ")) {
+						i++
+						block = append(block, strings.TrimPrefix(lines[i], "  "))
+					}
+					summary = strings.TrimRight(strings.Join(block, "\n"), "\n")
+				case len(val) >= 2 && strings.HasPrefix(val, "'") && strings.HasSuffix(val, "'"):
+					summary = strings.ReplaceAll(val[1:len(val)-1], "''", "'")
+				case strings.HasPrefix(val, "\""):
+					if unquoted, err := strconv.Unquote(val); err == nil {
+						summary = unquoted
+					} else {
+						summary = val
+					}
+				default:
+					summary = val
+				}
+			}
+		}
+		return id, cwd, summary, created, updated
 	}
-	defer rows.Close()
 
 	var sessions []harness.SessionLite
 	seen := make(map[string]bool)
-	for rows.Next() {
-		var id, cwd, summary, created, updated string
-		if err := rows.Scan(&id, &cwd, &summary, &created, &updated); err != nil {
+	stateRoot := filepath.Join(copilotHome(), "session-state")
+	entries, err := os.ReadDir(stateRoot)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return sessions, nil
+		}
+		return sessions, fmt.Errorf("could not read Copilot session state: %w", err)
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() {
 			continue
 		}
+		dir := filepath.Join(stateRoot, entry.Name())
+		eventsInfo, err := os.Stat(filepath.Join(dir, "events.jsonl"))
+		if err != nil {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(dir, "workspace.yaml"))
+		if err != nil {
+			continue
+		}
+		id, cwd, summary, created, updated := _parseWorkspaceYAML(string(raw))
+		if id == "" {
+			id = entry.Name()
+		}
+		if cwd != realFolder {
+			continue
+		}
+		lastTimestampMs := _parseTimestampMs(updated, created)
+		if modMs := eventsInfo.ModTime().UnixMilli(); modMs > lastTimestampMs {
+			lastTimestampMs = modMs
+		}
+
 		localID := id
 		cacheMu.Lock()
 		if sessID := harnessIDToSessID[realFolder][id]; sessID != "" {
@@ -215,16 +278,14 @@ func (*Adapter) ListSessions(realFolder string) ([]harness.SessionLite, error) {
 		if seen[localID] {
 			continue
 		}
-
-		lite := harness.SessionLite{ID: localID, RealPath: cwd, Harness: "copilot", FirstUserMsg: summary}
-		for _, value := range []string{updated, created} {
-			if stamp, err := time.Parse(time.RFC3339Nano, value); err == nil {
-				lite.LastTimestampMs = stamp.UnixMilli()
-				break
-			}
-		}
 		seen[localID] = true
-		sessions = append(sessions, lite)
+		sessions = append(sessions, harness.SessionLite{
+			ID:              localID,
+			RealPath:        cwd,
+			Harness:         "copilot",
+			FirstUserMsg:    summary,
+			LastTimestampMs: lastTimestampMs,
+		})
 		for harnessSubID, child := range copilotChildren(id) {
 			if seen[harnessSubID] {
 				continue
@@ -241,7 +302,7 @@ func (*Adapter) ListSessions(realFolder string) ([]harness.SessionLite, error) {
 			})
 		}
 	}
-	return sessions, rows.Err()
+	return sessions, nil
 }
 
 // === session admin fns
@@ -267,9 +328,11 @@ type conn struct {
 }
 
 type usageTotals struct {
-	input, output, cacheRead, cacheWrite, totalNanoAiu int64
-	usageIDs                                           map[string]struct{}
-	hasTokens, hasCost                                 bool
+	input, output, cacheRead, cacheWrite int64
+	recordNanoAiu, checkpointNanoAiu     int64
+	usageIDs                             map[string]struct{}
+	hasTokens                            bool
+	hasRecordCost, hasCheckpointCost     bool
 }
 
 func (u *usageTotals) add(msg copilotMsg) {
@@ -283,7 +346,9 @@ func (u *usageTotals) add(msg copilotMsg) {
 				values[i], found = int64(value), true
 			}
 		}
-		if !found {
+		copilotUsage, _ := usage["copilotUsage"].(map[string]any)
+		recordNanoAiu, hasRecordNanoAiu := copilotUsage["totalNanoAiu"].(float64)
+		if !found && (!hasRecordNanoAiu || recordNanoAiu < 0) {
 			return
 		}
 		accounting, _ := usage["accounting"].(map[string]any)
@@ -296,14 +361,20 @@ func (u *usageTotals) add(msg copilotMsg) {
 			}
 			u.usageIDs[id] = struct{}{}
 		}
-		u.input += values[0]
-		u.output += values[1]
-		u.cacheRead += values[2]
-		u.cacheWrite += values[3]
-		u.hasTokens = true
+		if found {
+			u.input += values[0]
+			u.output += values[1]
+			u.cacheRead += values[2]
+			u.cacheWrite += values[3]
+			u.hasTokens = true
+		}
+		if hasRecordNanoAiu && recordNanoAiu >= 0 {
+			u.recordNanoAiu += int64(recordNanoAiu)
+			u.hasRecordCost = true
+		}
 	case "session.usage_checkpoint":
 		if value, ok := msg.Data["totalNanoAiu"].(float64); ok && value >= 0 {
-			u.totalNanoAiu, u.hasCost = int64(value), true
+			u.checkpointNanoAiu, u.hasCheckpointCost = int64(value), true
 		}
 	}
 }
@@ -316,17 +387,6 @@ var (
 )
 
 func (*Adapter) Connect(s *harness.Session, _ bool) error {
-	_sessionID := func(id string) string {
-		if !strings.Contains(id, "-") {
-			if decoded, err := hex.DecodeString(id); err == nil && len(decoded) == 16 {
-				decoded[6] = decoded[6]&0x0f | 0x40
-				decoded[8] = decoded[8]&0x3f | 0x80
-				return fmt.Sprintf("%x-%x-%x-%x-%x", decoded[:4], decoded[4:6], decoded[6:8], decoded[8:10], decoded[10:])
-			}
-		}
-		return id
-	}
-
 	cacheMu.Lock()
 	if cache[s.RealPath] == nil {
 		cache[s.RealPath] = make(map[string]*conn)
@@ -341,7 +401,7 @@ func (*Adapter) Connect(s *harness.Session, _ bool) error {
 	if s.ParentSessID == "" {
 		c := cache[s.RealPath][s.ID]
 		if c == nil {
-			harnessSessionID := _sessionID(s.ID)
+			harnessSessionID := copilotSessionID(s.ID)
 			harnessIDToSessID[s.RealPath][s.ID] = s.ID
 			harnessIDToSessID[s.RealPath][harnessSessionID] = s.ID
 			sessIDToHarnessID[s.RealPath][s.ID] = harnessSessionID
@@ -357,7 +417,7 @@ func (*Adapter) Connect(s *harness.Session, _ bool) error {
 
 	parentSessionID := sessIDToHarnessID[s.RealPath][s.ParentSessID]
 	if parentSessionID == "" {
-		parentSessionID = _sessionID(s.ParentSessID)
+		parentSessionID = copilotSessionID(s.ParentSessID)
 	}
 	existing := cache[s.RealPath][s.ID]
 	cacheMu.Unlock()
@@ -443,26 +503,15 @@ func (a *Adapter) Delete(s *harness.Session) error {
 	if err := a.CleanUp(s); err != nil {
 		return err
 	}
+	if harnessSessionID == "" {
+		harnessSessionID = copilotSessionID(s.ID)
+	}
+	if harnessSessionID == "" {
+		return errors.New("missing Copilot session ID")
+	}
 	stateDir := filepath.Join(copilotHome(), "session-state", harnessSessionID)
 	if err := os.RemoveAll(stateDir); err != nil {
 		return fmt.Errorf("could not remove Copilot session state: %w", err)
-	}
-
-	db, err := copilotDB()
-	if err != nil {
-		if os.IsNotExist(err) {
-			cacheMu.Lock()
-			delete(harnessIDToSessID[s.RealPath], harnessSessionID)
-			delete(harnessIDToSessID[s.RealPath], s.ID)
-			delete(sessIDToHarnessID[s.RealPath], s.ID)
-			cacheMu.Unlock()
-			return nil
-		}
-		return fmt.Errorf("could not open Copilot session store: %w", err)
-	}
-	defer db.Close()
-	if _, err := db.Exec(`DELETE FROM sessions WHERE id = ?`, harnessSessionID); err != nil {
-		return fmt.Errorf("could not remove Copilot session index: %w", err)
 	}
 	cacheMu.Lock()
 	delete(harnessIDToSessID[s.RealPath], harnessSessionID)
@@ -711,7 +760,7 @@ func (a *Adapter) Poll(s *harness.Session) error {
 	fullHistory := s.DoFullHistory
 	s.Mu.Unlock()
 
-	// SQLite provides usage totals; events.jsonl provides conversation history.
+	// events.jsonl provides conversation history and usage totals.
 	c.mu.Lock()
 	busy := c.busy
 	harnessSessionID := c.harnessSessionID
@@ -781,8 +830,11 @@ func (a *Adapter) Poll(s *harness.Session) error {
 				c.usage.cacheRead, c.usage.cacheWrite = logUsage.cacheRead, logUsage.cacheWrite
 				c.usage.usageIDs, c.usage.hasTokens = logUsage.usageIDs, true
 			}
-			if logUsage.hasCost {
-				c.usage.totalNanoAiu, c.usage.hasCost = logUsage.totalNanoAiu, true
+			if logUsage.hasRecordCost {
+				c.usage.recordNanoAiu, c.usage.hasRecordCost = logUsage.recordNanoAiu, true
+			}
+			if logUsage.hasCheckpointCost {
+				c.usage.checkpointNanoAiu, c.usage.hasCheckpointCost = logUsage.checkpointNanoAiu, true
 			}
 		}
 	} else {
@@ -797,34 +849,18 @@ func (a *Adapter) Poll(s *harness.Session) error {
 	usage := c.usage
 	c.mu.Unlock()
 
-	// then read the db usage details
-	var dbInput, dbOutput, dbCacheRead, dbCacheWrite, totalNanoAiu int64
-	dbCost := 0.0
-	if db, err := copilotDB(); err == nil {
-		defer db.Close()
-		args := []any{harnessSessionID}
-		harnessSubFilter := ""
-		if harnessSubID != "" {
-			harnessSubFilter = " AND agent_id = ?"
-			args = append(args, harnessSubID)
-		}
-		_ = db.QueryRow(`SELECT COALESCE(SUM(input_tokens), 0), COALESCE(SUM(output_tokens), 0), COALESCE(SUM(cache_read_tokens), 0), COALESCE(SUM(cache_write_tokens), 0) FROM assistant_usage_events WHERE session_id = ?`+harnessSubFilter, args...).Scan(&dbInput, &dbOutput, &dbCacheRead, &dbCacheWrite)
-		_ = db.QueryRow(`SELECT COALESCE(SUM(total_nano_aiu), 0) FROM assistant_usage_events WHERE session_id = ?`+harnessSubFilter, args...).Scan(&totalNanoAiu)
-		dbCost = float64(totalNanoAiu) / 1_000_000_000 * 0.01
-	}
-	if usage.hasTokens {
-		dbInput, dbOutput, dbCacheRead, dbCacheWrite = usage.input, usage.output, usage.cacheRead, usage.cacheWrite
-	}
-	if usage.hasCost {
-		dbCost = float64(usage.totalNanoAiu) / 1_000_000_000 * 0.01
-	}
-
 	// then patch up the session stats
 	s.Mu.Lock()
 	s.Events, s.BusyCli, s.DoFullHistory = events, busy, false
-	s.FullInputToken, s.FullOutputToken = dbInput, dbOutput
-	s.CacheReadToken, s.CacheWriteToken = dbCacheRead, dbCacheWrite
-	s.FullCost = dbCost
+	s.FullInputToken, s.FullOutputToken = usage.input, usage.output
+	s.CacheReadToken, s.CacheWriteToken = usage.cacheRead, usage.cacheWrite
+	nanoAiu := int64(0)
+	if usage.hasRecordCost {
+		nanoAiu = usage.recordNanoAiu
+	} else if usage.hasCheckpointCost {
+		nanoAiu = usage.checkpointNanoAiu
+	}
+	s.FullCost = float64(nanoAiu) / 1_000_000_000 * 0.01
 	s.ContextTokens, s.ContextWindow = used, size
 	if fullHistory && harnessSubID == "" {
 		s.FirstUserMsg = ""
@@ -890,19 +926,15 @@ func copilotHome() string {
 	return ".copilot"
 }
 
-func copilotDB() (*sql.DB, error) {
-	path := filepath.Join(copilotHome(), "session-store.db")
-	if _, err := os.Stat(path); err != nil {
-		return nil, err
-	}
-	db, err := sql.Open("sqlite3", "file:"+path+"?mode=rw")
-	if err != nil {
-		if db != nil {
-			_ = db.Close()
+func copilotSessionID(id string) string {
+	if !strings.Contains(id, "-") {
+		if decoded, err := hex.DecodeString(id); err == nil && len(decoded) == 16 {
+			decoded[6] = decoded[6]&0x0f | 0x40
+			decoded[8] = decoded[8]&0x3f | 0x80
+			return fmt.Sprintf("%x-%x-%x-%x-%x", decoded[:4], decoded[4:6], decoded[6:8], decoded[8:10], decoded[10:])
 		}
-		return nil, err
 	}
-	return db, nil
+	return id
 }
 
 func copilotChildren(sessionID string) map[string]copilotChild {

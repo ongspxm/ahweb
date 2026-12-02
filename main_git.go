@@ -177,13 +177,71 @@ func (a *app) handleWorktrees(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *app) handleGit(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
+	if r.Method != http.MethodGet && r.Method != http.MethodPost {
 		apiMethodNotAllowed(w)
 		return
 	}
 	folder, err := getAbsPath(r.URL.Query().Get("folder"))
 	if err != nil {
 		apiWriteError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if r.Method == http.MethodPost {
+		stage := r.URL.Query().Get("stage")
+		if stage != "0" && stage != "1" {
+			apiWriteError(w, http.StatusBadRequest, "stage must be 0 or 1")
+			return
+		}
+		path := filepath.Clean(filepath.FromSlash(r.URL.Query().Get("file")))
+		if path == "." || filepath.IsAbs(path) || path == ".." || strings.HasPrefix(path, ".."+string(filepath.Separator)) {
+			apiWriteError(w, http.StatusBadRequest, "file must be relative to folder")
+			return
+		}
+		gitPath := ":(literal)" + filepath.ToSlash(path)
+		if stage == "1" {
+			err = exec.Command("git", "-C", folder, "add", "--", gitPath).Run()
+		} else {
+			out, statusErr := exec.Command("git", "-C", folder, "status", "--porcelain", "-z", "--untracked-files=all").Output()
+			if statusErr != nil {
+				apiWriteError(w, http.StatusBadRequest, "could not read git status")
+				return
+			}
+			staged, oldPath := byte(' '), ""
+			entries := strings.Split(string(out), "\x00")
+			for i := 0; i < len(entries); i++ {
+				entry := entries[i]
+				if len(entry) < 4 {
+					continue
+				}
+				status, changedPath := entry[:2], entry[3:]
+				if strings.ContainsAny(status, "RC") && i+1 < len(entries) {
+					oldPath = entries[i+1]
+					i++
+				}
+				if changedPath == path {
+					staged = status[0]
+					break
+				}
+				oldPath = ""
+			}
+			switch {
+			case staged == ' ' || staged == '?':
+				// Already unstaged.
+			case oldPath != "":
+				if err = exec.Command("git", "-C", folder, "restore", "--staged", "--source=HEAD", "--", ":(literal)"+filepath.ToSlash(oldPath)).Run(); err == nil {
+					err = exec.Command("git", "-C", folder, "rm", "--cached", "--quiet", "--ignore-unmatch", "--", gitPath).Run()
+				}
+			case staged == 'A':
+				err = exec.Command("git", "-C", folder, "rm", "--cached", "--quiet", "--ignore-unmatch", "--", gitPath).Run()
+			default:
+				err = exec.Command("git", "-C", folder, "restore", "--staged", "--source=HEAD", "--", gitPath).Run()
+			}
+		}
+		if err != nil {
+			apiWriteError(w, http.StatusBadRequest, "could not update git index")
+			return
+		}
+		apiWriteJSON(w, http.StatusOK, map[string]string{"file": filepath.ToSlash(path), "stage": stage})
 		return
 	}
 
