@@ -227,7 +227,7 @@ document.querySelector("#status-refresh").addEventListener("click", () => {
 	window.apiLoadStatus()?.then?.(() => window.apiLoadModels?.());
 });
 
-apiLoadStatus();
+apiLoadStatus().then(() => window.apiLoadModels?.());
 
 (() => {
 	const view = document.querySelector("#perf-view"),
@@ -253,6 +253,11 @@ apiLoadStatus();
 			},
 		],
 	]) {
+		if (
+			typeof PerformanceObserver === "undefined" ||
+			!PerformanceObserver.supportedEntryTypes?.includes(type)
+		)
+			continue;
 		try {
 			const observer = new PerformanceObserver((list) =>
 				list.getEntries().forEach(update),

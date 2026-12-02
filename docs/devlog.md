@@ -8,6 +8,11 @@ okay to split multiline, one point one line. (look at past entry for eg)
 states: TODO for new, DONE for completed, PARK for putting the entry on hold. REJECT for dun fix.
 ORDER: older entries at the bottom
 
+## 2026-12-02 DONE. webui. wait for status before loading models
+why. Initial `/api/status` and `/api/models` calls can race; status loads model data used by the model list.
+fix. Load `/api/models` after startup status completes. Skip unsupported `PerformanceObserver` entry types.
+verify. `go test ./...` retry pass (first run hit a transient event-handler timing failure); `go build ./...`, `node --check web/app_status.js`, `git diff --check`, and pre-commit pass.
+
 ## 2026-12-02 DONE. Codex. show command output
 why. Command tool content shows item JSON, burying command output.
 fix. adapters/codex/adapter.go uses aggregatedOutput for command tool content and skips other item fields.
