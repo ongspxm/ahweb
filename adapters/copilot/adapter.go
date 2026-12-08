@@ -530,6 +530,9 @@ func (a *Adapter) SendPrompt(s *harness.Session) error {
 	if c.harnessSubID != "" {
 		return fmt.Errorf("%w: Copilot subagent sessions do not accept direct input; prompt the parent session instead", harness.ErrPromptRejected)
 	}
+	if _, err := harness.StopForSteer(s, a.Stop, a.CleanUp); err != nil {
+		return err
+	}
 
 	// setup the cli cmd
 	s.Mu.Lock()

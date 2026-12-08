@@ -8,6 +8,21 @@ okay to split multiline, one point one line. (look at past entry for eg)
 states: TODO for new, DONE for completed, PARK for putting the entry on hold. REJECT for dun fix.
 ORDER: older entries at the bottom
 
+## 2026-12-05 DONE. api. move steering decisions into SendPrompt
+instead of having the main loop go thru the logic of CanSteer
+
+now that we want to do "fake steering"
+im thinking of maybe just removing CanSteer()
+then add a SendPrompt(*Session)
+which will read the session.ShouldSteer
+
+in the main lopo if session.ShouldSteer==true then we send it over, else we wait for until busyCli=false
+
+this should open up more adapters to handling steering natively
+
+verify. `go test ./...`, `go build ./...`, pre-commit, and `git diff --check` pass; httptest covers `/api/prompt` queue and steering; disposable Codex probe returned `CODEX_STEER_OK` with both prompts on same turn.
+worktree: merged into main
+
 ## 2026-12-02 DONE. webui. wait for status before loading models
 why. Initial `/api/status` and `/api/models` calls can race; status loads model data used by the model list.
 fix. Load `/api/models` after startup status completes. Skip unsupported `PerformanceObserver` entry types.
@@ -1235,3 +1250,9 @@ Best if those ui components have some .cached class on the respective container 
 Then after the full load the class can be removed
 
 as far as possible, use rpc-ish mode, so that we dunnid to parse raw info ourselves
+
+## 2026-12-04 DONE. webui. send prompt mid turn
+why. Waiting for a busy session to finish makes steering slower; adapters differ in native mid-turn support.
+fix. Add a “Send prompt mid turn” checkbox above send buttons. When checked, steer if adapter supports it; otherwise stop active operation, then send prompt instead of queueing. Keep normal send behavior as queueing while busy.
+shape. Route choice through main poll loop and adapter capability; retain stop-then-send fallback so every harness can accept input. Update webui and API only as needed.
+worktree: merged into main

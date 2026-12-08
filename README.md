@@ -92,8 +92,9 @@ All fields required unless marked optional.
     - Set `opened=1` for the active chat to update `last_opened`.
     - Events have `seq` values starting at zero. Use `start_from=0` when opening a session; `start_from=-1` forces a full-history refresh from the web UI.
     - Events may include `images` as data URIs (see `/api/prompt`).
-- `POST /api/prompt` takes JSON (`Content-Type: application/json`): `folder`, `prompt`, `harness`; optional: `images`, `sessid`, `model`, `reasoning`.
-    - Example: `{"folder":"/path/to/project","prompt":"Hello","harness":"pi"}`. Set `sessid=null` to create a session.
+- `POST /api/prompt` takes JSON (`Content-Type: application/json`): required `folder`, `prompt`, `harness`, and `model`; optional: `images`, `sessid`, `reasoning`, `steer`. Empty `reasoning` is valid.
+    - `steer=true` sends during active runs. Each adapter handles native steering or stops the run before sending. `steer=false` waits until idle.
+    - Example: `{"folder":"/path/to/project","prompt":"Hello","harness":"pi","model":"model-id"}`. Set `sessid=null` to create a session.
     - Images use data URIs such as `data:image/png;base64,...`. Limits: `max_image_MB` (default 10 MiB decoded per image), `max_prompt_images` (default 4).
     - Returns `sessid`, `harness`, `queued`, `queued_images`, and `busy`.
 - `POST /api/stop?folder=...&sessid=...&harness=...` stops a session. Returns `sessid`, `busy`, `queued`, and `queued_images`; waiting and in-flight content is cleared and returned for restoring in the prompt box.
@@ -124,8 +125,7 @@ Session admin fns:
 - `Delete(*Session) error` permanently deletes a session. Run this from the poll worker
 
 Session flow fns:
-- `SendPrompt(*Session) error` sends `Session.SendingMsg` and its `Session.SendingImages`.
-- `CanSteer(haveImg bool) bool` true when `SendPrompt` can steer active run (`haveImg` = queued input has images). Poll worker sends queued input while busy if true; `SendPrompt` checks `Session.BusyCli` -> steer vs normal prompt.
+- `SendPrompt(*Session) error` sends `Session.SendingMsg` and its `Session.SendingImages`. It reads `Session.SendingShouldSteer` to choose native steering or stop-then-send behavior for an active run.
 - `Poll(*Session) error` refreshes session events, title/first user message, and usage stats.
     - When `DoFullHistory` is set, it should load full history; otherwise it may load only new events.
 - `Rewind(*Session, rewindID)` rewinds to an event ID. Run this from the poll worker.

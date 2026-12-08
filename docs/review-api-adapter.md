@@ -19,9 +19,10 @@ Severity: P2 if connection setup/teardown materially slows performance.
 
 ## ADAPTER-003: always call Adapter.fn(Session) within the main poll loop
 
-Trigger: run all session Adapter calls (e.g. SendPrompt, CleanUp) inside main poll loop -> one adapter call per session at a time, avoids concurrency complexity.
-Verify: search direct adapter calls -> occur only in poll worker. No exceptions.
-Severity: P1 if concurrent or inconsistent session state possible.
+Trigger: run session Adapter calls in main poll loop -> one call per session at a time.
+Exceptions: Stop may run from stop API to stop active work. It must be safe during another Adapter call on same Session. Maintenance/error CleanUp may run outside worker only with Session.OpMu.
+Verify: search direct Adapter calls -> all run in poll worker, except Stop from stop API and CleanUp outside worker with Session.OpMu. Check Stop during active work.
+Severity: P1 if Stop breaks session state or fails to stop work; P2 if another call runs outside poll worker without Session.OpMu.
 
 ## ADAPTER-004: no test files in adapter packages
 

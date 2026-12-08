@@ -754,7 +754,31 @@ func (a *Adapter) SendPrompt(s *harness.Session) error {
 		return err
 	}
 	s.Mu.Lock()
+	steer := s.GetNeedSteerLocked()
 	prompt, images := s.SendingMsg, append([]string(nil), s.SendingImages...)
+	s.Mu.Unlock()
+	if steer && len(images) == 0 {
+		c.mu.Lock()
+		active, closing, sessionID := c.isPromptActive, c.isClosing, c.harnessID
+		c.mu.Unlock()
+		if active && !closing {
+			if sessionID == "" {
+				return errors.New("cannot steer Grok prompt without an ACP session ID")
+			}
+			result, err := c.callAcpWithTimeout("_x.ai/interject", map[string]any{"sessionId": sessionID, "text": prompt})
+			if err != nil {
+				return fmt.Errorf("could not steer Grok prompt: %w", err)
+			}
+			if mapString(result, "status") != "queued" {
+				return fmt.Errorf("Grok did not accept prompt steering: %s", rawContent(result))
+			}
+			return nil
+		}
+	}
+	if _, err := harness.StopForSteer(s, a.Stop, a.CleanUp); err != nil {
+		return err
+	}
+	s.Mu.Lock()
 	model, reasoning := s.PromptModel, s.PromptReasoning
 	s.BusyCli = true
 	s.Mu.Unlock()

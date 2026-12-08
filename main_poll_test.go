@@ -1,7 +1,12 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -127,55 +132,94 @@ func TestFirstPromptBeforePoll(t *testing.T) {
 // === test for steering / sending prompt
 type autoSteerTestAdapter struct {
 	harness.DefaultAdapter
-	canSteer   bool
-	busyAtSend []bool
+	busyAtSend  []bool
+	steerAtSend []bool
 }
 
-func (a *autoSteerTestAdapter) CanSteer(bool) bool                 { return a.canSteer }
 func (*autoSteerTestAdapter) Connect(*harness.Session, bool) error { return nil }
 func (*autoSteerTestAdapter) Poll(*harness.Session) error          { return nil }
 func (a *autoSteerTestAdapter) SendPrompt(s *harness.Session) error {
 	s.Mu.Lock()
 	a.busyAtSend = append(a.busyAtSend, s.BusyCli)
+	a.steerAtSend = append(a.steerAtSend, s.SendingShouldSteer)
 	s.BusyCli = true
 	s.Mu.Unlock()
 	return nil
 }
 
-func TestQueuedPromptShouldSendWhenIdleOrCanSteer(t *testing.T) {
+func TestQueuedPromptShouldSendWhenIdleOrSteered(t *testing.T) {
 	for _, tc := range []struct {
-		name     string
-		busyCli  bool
-		busyMsg  bool
-		canSteer bool
-		wantSend bool
+		name      string
+		busyCli   bool
+		busyMsg   bool
+		steer     bool
+		wantSend  bool
+		wantSteer bool
 	}{
-		{"idle", false, false, true, true},
-		{"busy and can steer", true, false, true, true},
-		{"busy without support", true, false, false, false},
-		{"message busy but cli idle", false, true, false, true},
+		{"idle", false, false, false, true, false},
+		{"busy without steer request", true, false, false, false, false},
+		{"busy with steer request", true, false, true, true, true},
+		{"message busy but cli idle", false, true, false, true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s := &harness.Session{SessionLite: harness.SessionLite{ID: "sess", Harness: "test"}, BusyCli: tc.busyCli, QueuedMsg: "hello"}
+			folder := t.TempDir()
+			s := &harness.Session{SessionLite: harness.SessionLite{ID: "sess", RealPath: folder, Harness: "test"}, BusyCli: tc.busyCli}
 			if tc.busyMsg {
 				now := time.Now().UnixMilli()
 				s.LastTimestampMs = now
 				s.Events = []harness.Event{{Type: harness.EventUser, TimestampMs: now}}
 			}
-			adapter := &autoSteerTestAdapter{canSteer: tc.canSteer}
-			a := &app{adapters: map[string]harness.Adapter{"test": adapter}}
+			adapter := &autoSteerTestAdapter{}
+			a := &app{
+				adapters: map[string]harness.Adapter{"test": adapter},
+				models:   map[string]map[string]harness.Model{"test": {"model": {ID: "model"}}},
+				sessions: map[string]map[sessionKey]*harness.Session{folder: {{harness: "test", id: s.ID}: s}},
+			}
+			a.lastOpened.times = make(map[string]map[string]int64)
+			body, err := json.Marshal(map[string]any{"folder": folder, "sessid": s.ID, "prompt": "hello", "harness": "test", "model": "model", "steer": tc.steer})
+			if err != nil {
+				t.Fatal(err)
+			}
+			server := httptest.NewServer(http.HandlerFunc(a.handlePrompt))
+			defer server.Close()
+			res, err := server.Client().Post(server.URL+"/api/prompt", "application/json", bytes.NewReader(body))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer res.Body.Close()
+			responseBody, err := io.ReadAll(res.Body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.StatusCode != http.StatusAccepted {
+				t.Fatalf("POST /api/prompt status = %d, want %d: %s", res.StatusCode, http.StatusAccepted, responseBody)
+			}
+			var response struct {
+				Busy   bool   `json:"busy"`
+				Queued string `json:"queued"`
+			}
+			if err := json.Unmarshal(responseBody, &response); err != nil {
+				t.Fatal(err)
+			}
+			if !response.Busy || response.Queued != "hello" {
+				t.Fatalf("prompt response = busy %v queued %q, want busy true queued hello", response.Busy, response.Queued)
+			}
+
 			var pollJobsDone sync.WaitGroup
 			pollJobsDone.Add(1)
 			a.pollSession(pollJob{session: s, pollJobsDone: &pollJobsDone})
 			pollJobsDone.Wait()
-			if got := len(adapter.busyAtSend) != 0; got != tc.wantSend {
-				t.Fatalf("sent = %v, want %v", got, tc.wantSend)
+			if sent := len(adapter.busyAtSend) != 0; sent != tc.wantSend {
+				t.Fatalf("sent = %v, want %v", sent, tc.wantSend)
 			}
 			if tc.wantSend && adapter.busyAtSend[0] != tc.busyCli {
 				t.Fatalf("BusyCli at SendPrompt = %v, want %v", adapter.busyAtSend[0], tc.busyCli)
 			}
-			if tc.wantSend != (s.QueuedMsg == "") {
-				t.Fatalf("queued = %q, want cleared = %v", s.QueuedMsg, tc.wantSend)
+			if tc.wantSend != (s.QueuedMsg == "") || s.ShouldSteer {
+				t.Fatalf("prompt state after poll = queued %q steer %v, want cleared %v", s.QueuedMsg, s.ShouldSteer, tc.wantSend)
+			}
+			if tc.wantSend && adapter.steerAtSend[0] != tc.wantSteer {
+				t.Fatalf("steer flag at SendPrompt = %v, want %v", adapter.steerAtSend[0], tc.wantSteer)
 			}
 		})
 	}

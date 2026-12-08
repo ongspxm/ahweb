@@ -16,11 +16,15 @@ import (
 
 func TestPromptHandlerAppendsNewPromptToExistingQueue(t *testing.T) {
 	folder := t.TempDir()
-	a := &app{adapters: map[string]harness.Adapter{"pi": harness.DefaultAdapter{}}, sessions: make(map[string]map[sessionKey]*harness.Session)}
+	a := &app{
+		adapters: map[string]harness.Adapter{"pi": harness.DefaultAdapter{}},
+		models:   map[string]map[string]harness.Model{"pi": {"test": {ID: "test"}}},
+		sessions: make(map[string]map[sessionKey]*harness.Session),
+	}
 	a.lastOpened.times = make(map[string]map[string]int64)
 	prompt := func(sessID, value string) map[string]any {
 		t.Helper()
-		body, err := json.Marshal(map[string]string{"folder": folder, "sessid": sessID, "prompt": value, "harness": "pi"})
+		body, err := json.Marshal(map[string]string{"folder": folder, "sessid": sessID, "prompt": value, "harness": "pi", "model": "test"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -196,9 +200,10 @@ func TestReadOnlySessionShouldRejectPrompt(t *testing.T) {
 	s := &harness.Session{SessionLite: harness.SessionLite{ID: "child", RealPath: folder, Harness: "codex", ParentSessID: "parent", ReadOnly: true}}
 	a := &app{
 		adapters: map[string]harness.Adapter{"codex": harness.DefaultAdapter{}},
+		models:   map[string]map[string]harness.Model{"codex": {"test": {ID: "test"}}},
 		sessions: map[string]map[sessionKey]*harness.Session{folder: {{harness: "codex", id: "child"}: s}},
 	}
-	body, err := json.Marshal(map[string]string{"folder": folder, "sessid": "child", "prompt": "hello", "harness": "codex"})
+	body, err := json.Marshal(map[string]string{"folder": folder, "sessid": "child", "prompt": "hello", "harness": "codex", "model": "test"})
 	if err != nil {
 		t.Fatal(err)
 	}

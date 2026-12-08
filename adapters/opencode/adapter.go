@@ -403,12 +403,13 @@ func (a *Adapter) Delete(s *harness.Session) error {
 
 func (a *Adapter) SendPrompt(s *harness.Session) error {
 	s.Mu.Lock()
-	model, variant, prompt, busy := s.PromptModel, s.PromptReasoning, s.SendingMsg, s.BusyCli
+	model, variant, prompt := s.PromptModel, s.PromptReasoning, s.SendingMsg
+	steer := s.GetNeedSteerLocked()
 	images := append([]string(nil), s.SendingImages...)
 	s.BusyCli = true
 	s.Mu.Unlock()
 	query := url.Values(nil)
-	if busy {
+	if steer {
 		model, variant, query = nil, "", url.Values{"delivery": {"steer"}}
 	}
 	conn, err := a.conn(s)
@@ -444,8 +445,6 @@ func (a *Adapter) SendPrompt(s *harness.Session) error {
 	}
 	return nil
 }
-
-func (*Adapter) CanSteer(bool) bool { return true }
 
 func (a *Adapter) Rewind(s *harness.Session, rewindID string) error {
 	conn, err := a.conn(s)

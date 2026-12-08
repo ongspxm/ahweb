@@ -454,10 +454,11 @@ func (a *Adapter) Rewind(s *harness.Session, rewindID string) error {
 
 func (a *Adapter) SendPrompt(s *harness.Session) error {
 	s.Mu.Lock()
-	prompt, imgs, model, reasoning, busy := s.SendingMsg, append([]string(nil), s.SendingImages...), s.PromptModel, s.PromptReasoning, s.BusyCli
+	prompt, imgs, model, reasoning := s.SendingMsg, append([]string(nil), s.SendingImages...), s.PromptModel, s.PromptReasoning
+	steer := s.GetNeedSteerLocked()
 	s.BusyCli = true
 	s.Mu.Unlock()
-	if busy {
+	if steer {
 		model, reasoning = nil, ""
 	}
 	c, err := a.sessionConn(s)
@@ -485,7 +486,7 @@ func (a *Adapter) SendPrompt(s *harness.Session) error {
 	threadID, isWriter := c.harnessID, c.isWriter
 	c.mu.Unlock()
 
-	_rejectIfSubagentErr := func(err error) error {
+	_wrapSubagentErr := func(err error) error {
 		msg := err.Error()
 		if strings.Contains(msg, "direct app-server input is not allowed") ||
 			strings.Contains(msg, "multi-agent v2") && strings.Contains(msg, "cannot resume") {
@@ -503,11 +504,43 @@ func (a *Adapter) SendPrompt(s *harness.Session) error {
 			"threadId": threadID, "cwd": s.RealPath, "approvalPolicy": "never", "sandbox": "danger-full-access",
 			"config": map[string]any{"model_reasoning_summary": "detailed"},
 		}); err != nil {
-			return _rejectIfSubagentErr(err)
+			return _wrapSubagentErr(err)
 		}
 		c.mu.Lock()
 		c.isWriter = true
 		c.mu.Unlock()
+	}
+
+	// steer needs turnID, if turnID missing, we just send using the non-steer endpoint
+	if steer {
+		c.mu.Lock()
+		turnID := c.activeTurn.id
+		c.mu.Unlock()
+
+		if turnID != "" {
+			raw, _, err := connRPC0.call("turn/steer", map[string]any{
+				"threadId": threadID, "expectedTurnId": turnID, "input": input,
+			})
+			if err != nil {
+				return _wrapSubagentErr(err)
+			}
+			var result struct {
+				TurnID string `json:"turnId"`
+			}
+			if err := decode(raw, &result); err != nil {
+				return err
+			}
+			if result.TurnID != turnID {
+				return fmt.Errorf("Codex steered turn %q, expected %q", result.TurnID, turnID)
+			}
+			c.mu.Lock()
+			if c.activeTurn.id == "" {
+				c.activeTurn.id = result.TurnID
+			}
+			c.errors = nil
+			c.mu.Unlock()
+			return nil
+		}
 	}
 
 	// form the args and send it out
@@ -520,7 +553,7 @@ func (a *Adapter) SendPrompt(s *harness.Session) error {
 	}
 	raw, _, err := connRPC0.call("turn/start", params)
 	if err != nil {
-		return _rejectIfSubagentErr(err)
+		return _wrapSubagentErr(err)
 	}
 	var result struct {
 		Turn struct {
@@ -540,8 +573,6 @@ func (a *Adapter) SendPrompt(s *harness.Session) error {
 	c.mu.Unlock()
 	return nil
 }
-
-func (*Adapter) CanSteer(bool) bool { return true }
 
 func (a *Adapter) Stop(s *harness.Session) error {
 	c, err := a.sessionConn(s)

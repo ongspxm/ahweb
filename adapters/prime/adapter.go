@@ -594,14 +594,14 @@ func (a *Adapter) Rewind(s *harness.Session, rewindID string) error {
 
 func (a *Adapter) SendPrompt(s *harness.Session) error {
 	s.Mu.Lock()
-	model, reasoning, prompt, busy := s.PromptModel, s.PromptReasoning, s.SendingMsg, s.BusyCli
+	model, reasoning, prompt := s.PromptModel, s.PromptReasoning, s.SendingMsg
+	steer := s.GetNeedSteerLocked()
 	images := append([]string(nil), s.SendingImages...)
-	s.BusyCli = true
 	s.Mu.Unlock()
 	sessionConnsMu.Lock()
 	conn := sessionConns[s.RealPath][s.ID]
 	sessionConnsMu.Unlock()
-	if busy && len(images) == 0 {
+	if steer && len(images) == 0 {
 		if conn == nil {
 			return errors.New("Prime session is not connected")
 		}
@@ -617,6 +617,12 @@ func (a *Adapter) SendPrompt(s *harness.Session) error {
 		}
 		return nil
 	}
+	if _, err := harness.StopForSteer(s, a.Stop, a.CleanUp); err != nil {
+		return err
+	}
+	s.Mu.Lock()
+	s.BusyCli = true
+	s.Mu.Unlock()
 	if conn == nil {
 		return errors.New("prime session is not connected")
 	}
@@ -666,8 +672,6 @@ func (a *Adapter) SendPrompt(s *harness.Session) error {
 	}
 	return nil
 }
-
-func (*Adapter) CanSteer(haveImg bool) bool { return !haveImg }
 
 func (a *Adapter) Stop(s *harness.Session) error {
 	conn, err := a.sessionConn(s)

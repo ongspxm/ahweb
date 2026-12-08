@@ -214,12 +214,15 @@ func (a *app) pollSession(job pollJob) {
 		s.IsRewinding = false
 		s.BusyMsg = false
 	}
-	busyCli, queued, haveImg := s.BusyCli, s.QueuedMsg != "", len(s.QueuedImages) > 0
+
+	busyCli, queued, shouldSteer := s.BusyCli, s.QueuedMsg != "", s.ShouldSteer
+	sendQueued := queued && (!busyCli || shouldSteer) && !s.IsStopping && !s.IsDeleted && !s.IsDeleting && !s.IsRewinding
 	s.Mu.Unlock()
 	if job.rewindResult != nil {
 		job.rewindResult <- pollErr
 	}
-	if queued && (!busyCli || adp.CanSteer(haveImg)) {
+
+	if sendQueued {
 		a.sendQueued(s, adp)
 	}
 }
@@ -227,8 +230,15 @@ func (a *app) pollSession(job pollJob) {
 func (a *app) sendQueued(s *harness.Session, adp harness.Adapter) {
 	s.Mu.Lock()
 	msg, imgs := s.QueuedMsg, s.QueuedImages
+	if msg == "" {
+		s.Mu.Unlock()
+		return
+	}
 	wasBusyCli := s.BusyCli
+	wasSteering := s.ShouldSteer
 	s.QueuedMsg, s.QueuedImages = "", nil
+	s.SendingShouldSteer = s.ShouldSteer
+	s.ShouldSteer = false
 	s.SendingMsg, s.SendingImages = msg, imgs
 	s.Mu.Unlock()
 
@@ -250,13 +260,14 @@ func (a *app) sendQueued(s *harness.Session, adp harness.Adapter) {
 				s.QueuedImages = append(imgs, s.QueuedImages...)
 			}
 		}
-		s.SendingMsg, s.SendingImages = "", nil
-		s.BusyCli = wasBusyCli
+		stoppedForSteer := wasBusyCli && wasSteering && !s.SendingShouldSteer
+		s.SendingShouldSteer, s.SendingMsg, s.SendingImages = false, "", nil
+		s.BusyCli = wasBusyCli && !stoppedForSteer
 		s.Mu.Unlock()
 		return
 	}
 	s.Mu.Lock()
-	s.SendingMsg, s.SendingImages = "", nil
+	s.SendingShouldSteer, s.SendingMsg, s.SendingImages = false, "", nil
 	s.NeedsFirstPrompt = false
 	s.Mu.Unlock()
 }

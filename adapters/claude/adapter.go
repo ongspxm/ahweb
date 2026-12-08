@@ -271,6 +271,10 @@ func (*Adapter) CleanUp(s *harness.Session) error {
 // === session fns
 
 func (a *Adapter) SendPrompt(s *harness.Session) error {
+	if _, err := harness.StopForSteer(s, a.Stop, a.CleanUp); err != nil {
+		return err
+	}
+
 	s.Mu.Lock()
 	prompt, images, model, reasoning := s.SendingMsg, append([]string(nil), s.SendingImages...), s.PromptModel, s.PromptReasoning
 	s.BusyCli = true

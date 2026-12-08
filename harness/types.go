@@ -68,8 +68,11 @@ type Session struct {
 	NeedsFirstPrompt bool
 	QueuedMsg        string
 	QueuedImages     []string
-	SendingMsg       string
-	SendingImages    []string
+	ShouldSteer      bool
+
+	SendingMsg         string
+	SendingImages      []string
+	SendingShouldSteer bool
 
 	PromptModel     *Model
 	PromptReasoning string
@@ -97,6 +100,27 @@ func (s *Session) GetIsBusyLocked() bool {
 func (s *Session) GetCanRewindLocked() bool {
 	return !s.IsDeleted && !s.IsDeleting && !s.IsStopping && !s.BusyMsg && !s.BusyCli && s.QueuedMsg == "" && !s.NeedsFirstPrompt
 }
+func (s *Session) GetNeedSteerLocked() bool {
+	return s.SendingShouldSteer && s.BusyCli
+}
+
+func StopForSteer(s *Session, stop, cleanup func(*Session) error) (bool, error) {
+	s.Mu.Lock()
+	steer := s.GetNeedSteerLocked()
+	s.Mu.Unlock()
+	if !steer {
+		return false, nil
+	}
+	if err := stop(s); err != nil {
+		_ = cleanup(s)
+		return true, err
+	}
+	s.Mu.Lock()
+	s.BusyCli, s.SendingShouldSteer = false, false
+	s.Mu.Unlock()
+	return true, nil
+}
+
 func (s *Session) GetStatsMapLocked() map[string]any {
 	return map[string]any{"full_input_tokens": s.FullInputToken, "full_output_tokens": s.FullOutputToken, "cache_read_tokens": s.CacheReadToken, "cache_write_tokens": s.CacheWriteToken, "full_cost": s.FullCost, "context_tokens": s.ContextTokens, "context_window": s.ContextWindow}
 }
@@ -105,7 +129,6 @@ func (s *Session) GetStatsMapLocked() map[string]any {
 type Adapter interface {
 	// Adpater level fns
 	Ready() error
-	CanSteer(haveImg bool) bool
 	CanDelete() bool
 	GetModels() (map[string]Model, error)
 	ListSessions(realFolder string) ([]SessionLite, error)
@@ -141,7 +164,6 @@ func (DefaultAdapter) ListSessions(string) ([]SessionLite, error) {
 func (DefaultAdapter) SendPrompt(*Session) error {
 	return errors.New("DefaultAdapter.SendPrompt is not implemented")
 }
-func (DefaultAdapter) CanSteer(bool) bool { return false }
 func (DefaultAdapter) Poll(*Session) error {
 	return errors.New("DefaultAdapter.Poll is not implemented")
 }

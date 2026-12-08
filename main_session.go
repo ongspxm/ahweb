@@ -382,7 +382,8 @@ func (a *app) handleStop(w http.ResponseWriter, r *http.Request) {
 	queuedImages := append(append([]string{}, s.SendingImages...), s.QueuedImages...)
 	s.QueuedMsg = ""
 	s.QueuedImages = nil
-	s.SendingMsg, s.SendingImages = "", nil
+	s.ShouldSteer = false
+	s.SendingShouldSteer, s.SendingMsg, s.SendingImages = false, "", nil
 	s.BusyMsg, s.BusyCli = false, false
 	s.Mu.Unlock()
 	apiWriteJSON(w, http.StatusOK, map[string]any{"sessid": sessID, "busy": s.GetIsBusy(), "queued": queued, "queued_images": queuedImages})
@@ -423,6 +424,7 @@ func (a *app) handleUnqueue(w http.ResponseWriter, r *http.Request) {
 	}
 	queued, queuedImages := s.QueuedMsg, append([]string{}, s.QueuedImages...)
 	s.QueuedMsg, s.QueuedImages = "", nil
+	s.ShouldSteer = false
 	s.Mu.Unlock()
 	apiWriteJSON(w, http.StatusOK, map[string]any{"sessid": sessID, "busy": s.GetIsBusy(), "queued": queued, "queued_images": queuedImages})
 }
@@ -441,6 +443,7 @@ func (a *app) handlePrompt(w http.ResponseWriter, r *http.Request) {
 		Model     string   `json:"model"`
 		Reasoning string   `json:"reasoning"`
 		Images    []string `json:"images"`
+		Steer     bool     `json:"steer"`
 	}
 	a.mu.Lock()
 	maxImageBytes, maxPromptImages := int64(a.config.MaxImageMB)*(1<<20), a.config.MaxPromptImages
@@ -489,6 +492,10 @@ func (a *app) handlePrompt(w http.ResponseWriter, r *http.Request) {
 		apiWriteError(w, http.StatusBadRequest, "prompt is required")
 		return
 	}
+	if strings.TrimSpace(req.Model) == "" {
+		apiWriteError(w, http.StatusBadRequest, "model is required")
+		return
+	}
 	// get correct sess; create one when no session is selected.
 	harnessName := req.Harness
 	a.mu.Lock()
@@ -520,24 +527,22 @@ func (a *app) handlePrompt(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var model *harness.Model
-	if req.Model != "" {
-		a.mu.Lock()
-		cached, ok := a.models[s.Harness][req.Model]
-		a.mu.Unlock()
-		if !ok {
-			apiWriteError(w, http.StatusBadRequest, "unknown model")
-			return
+	a.mu.Lock()
+	cached, ok := a.models[s.Harness][req.Model]
+	a.mu.Unlock()
+	if !ok {
+		apiWriteError(w, http.StatusBadRequest, "unknown model")
+		return
+	}
+	model = &cached
+	if req.Reasoning != "" {
+		valid := false
+		for _, level := range model.Reasoning {
+			valid = valid || level == req.Reasoning
 		}
-		model = &cached
-		if req.Reasoning != "" {
-			valid := false
-			for _, level := range model.Reasoning {
-				valid = valid || level == req.Reasoning
-			}
-			if !valid {
-				apiWriteError(w, http.StatusBadRequest, "invalid reasoning level")
-				return
-			}
+		if !valid {
+			apiWriteError(w, http.StatusBadRequest, "invalid reasoning level")
+			return
 		}
 	}
 
@@ -563,6 +568,7 @@ func (a *app) handlePrompt(w http.ResponseWriter, r *http.Request) {
 	}
 	s.QueuedMsg += strings.TrimSpace(req.Prompt)
 	s.QueuedImages = append(s.QueuedImages, req.Images...)
+	s.ShouldSteer = s.ShouldSteer || req.Steer
 	s.PromptModel, s.PromptReasoning = model, req.Reasoning
 	queued, queuedImages := s.QueuedMsg, append([]string{}, s.QueuedImages...)
 	s.Mu.Unlock()

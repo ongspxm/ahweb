@@ -417,12 +417,13 @@ func (a *Adapter) Delete(s *harness.Session) error {
 
 func (a *Adapter) SendPrompt(s *harness.Session) error {
 	s.Mu.Lock()
-	model, reasoning, prompt, busy := s.PromptModel, s.PromptReasoning, s.SendingMsg, s.BusyCli
+	model, reasoning, prompt := s.PromptModel, s.PromptReasoning, s.SendingMsg
+	steer := s.GetNeedSteerLocked()
 	images := append([]string(nil), s.SendingImages...)
 	s.BusyCli = true
 	s.Mu.Unlock()
 	behavior := ""
-	if busy {
+	if steer {
 		model, reasoning, behavior = nil, "", "steer"
 	}
 	cacheMu.Lock()
@@ -479,8 +480,6 @@ func (a *Adapter) SendPrompt(s *harness.Session) error {
 	}
 	return nil
 }
-
-func (*Adapter) CanSteer(bool) bool { return true }
 
 func (a *Adapter) Stop(s *harness.Session) error {
 	conn, err := a.conn(s)
