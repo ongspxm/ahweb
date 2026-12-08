@@ -117,6 +117,7 @@ let eventsCard = null,
 	eventsLabel = null;
 let models = {},
 	config = {};
+let modelReasoningDirty = false;
 
 const eleDir = $("#directory"),
 	eleNoticeArea = $("#notice-area"),
@@ -954,6 +955,12 @@ function renderBusy(busy) {
 function renderHarnessDetails(events = []) {
 	const harness = currentHarness();
 	const chat = chatInfo(folder, sessid);
+	if (modelReasoningDirty) {
+		renderModelList();
+		renderReasoningList();
+		renderModelDefaultStatus();
+		return;
+	}
 	let model = config[`${harness}_default_model`] || "";
 	let reasoning = config[`${harness}_default_reasoning`] || "";
 	for (let i = events.length - 1; i >= 0; i--) {
@@ -1633,6 +1640,7 @@ function apiLoadSessList(f) {
 function apiLoadSess(f, id, initialHarness) {
 	// Render cached events, then refresh from the cache tail.
 	f = (f || eleDir.value).trim();
+	modelReasoningDirty = false;
 	setWorkspaceFolder(f);
 	sessid = id;
 	writeLocation(
@@ -1831,13 +1839,20 @@ elePrompt.addEventListener("keydown", (e) => {
 	}
 });
 eleModel.addEventListener("input", () => {
+	modelReasoningDirty = true;
 	renderModelList();
 	renderReasoningList();
 	renderModelDefaultStatus();
 });
+eleReasoning.addEventListener("change", () => {
+	modelReasoningDirty = true;
+});
 $("#add-image").addEventListener("click", () => eleImageInput.click());
 $("#save-defaults").addEventListener("click", apiSaveDefaults);
-eleHarness.addEventListener("change", renderHarnessDetails);
+eleHarness.addEventListener("change", () => {
+	modelReasoningDirty = false;
+	renderHarnessDetails();
+});
 
 // chunk for UI for image for prompts
 async function addPromptImages(files) {
