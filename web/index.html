@@ -219,6 +219,7 @@
     #model-default-status { flex: 0 0 100%; margin: 0; color: var(--pico-del-color); font-size: .75rem; text-align: right; }
     #prompt-actions { display: flex; flex: 1 0 100%; justify-content: flex-end; flex-wrap: wrap; gap: .5rem; }
     #adapter-hint { flex: 0 0 100%; margin: 0; color: var(--pico-muted-color); font-size: .75rem; line-height: 1.2; text-align: right; }
+    #steer-label { display: flex; flex: 0 0 100%; justify-content: flex-end; align-items: center; gap: .4rem; margin: 0; font-size: .85rem; text-align: right; }
     #prompt-actions button { flex: 0 0 auto; width: auto; margin: 0; }
     #add-project .icon, #cleanup-sessions .icon, #theme .icon, #layout-toggle .icon, #actions-toggle .icon, #hotkey-hints-toggle .icon, #actions-close .icon, #prompt-actions .icon { width: 1rem; height: 1rem; }
     #actions-dialog header { display: flex; justify-content: space-between; align-items: center; }
@@ -421,6 +422,7 @@
             <button id="refresh" class="secondary" type="button" aria-label="Refresh" title="Refresh"><i class="icon icon-refresh-cw"></i></button>
             <button id="stop" class="secondary" type="button" aria-label="Stop" title="Stop"><i class="icon icon-square"></i></button>
             <button id="collapse-all" class="secondary" type="button" aria-label="Expand all" title="Expand all"><i class="icon icon-maximize-2"></i></button>
+            <label id="steer-label" for="steer"><input id="steer" type="checkbox" checked> Steer - Sends prompt mid turn</label>
           </div>
         </div>
         <div id="stats-bar">

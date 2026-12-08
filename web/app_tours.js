@@ -6,7 +6,9 @@ let serverCompletedTours = [];
 try {
 	const r = await fetch("/api/config"),
 		config = r.ok ? await r.json() : {};
-	serverCompletedTours = Array.isArray(config.tours_done) ? config.tours_done : [];
+	serverCompletedTours = Array.isArray(config.tours_done)
+		? config.tours_done
+		: [];
 } catch (err) {
 	console.error("Could not load completed tours", err);
 }
@@ -82,13 +84,16 @@ try {
 	for (const id of _readCompletedTours())
 		if (!serverCompletedTours.includes(id))
 			serverCompletedTours = await _saveTourDone(id);
-	if (_readCompletedTours().length) localStorage.removeItem("ahweb-onboarding-items");
+	if (_readCompletedTours().length)
+		localStorage.removeItem("ahweb-onboarding-items");
 } catch (err) {
 	console.error("Could not migrate local tour progress", err);
 }
 const _markTourDone = (id) => {
 	_saveTourDone(id)
-		.then((completed) => (serverCompletedTours = completed))
+		.then((completed) => {
+			serverCompletedTours = completed;
+		})
 		.catch((err) => console.error(err));
 	checklist?.complete(id);
 };

@@ -1951,6 +1951,7 @@ $("#prompt-form").addEventListener("submit", async (e) => {
 				images: promptImages.map(({ uri }) => uri),
 				model,
 				reasoning,
+				steer: $("#steer").checked,
 				harness,
 			}),
 		});
