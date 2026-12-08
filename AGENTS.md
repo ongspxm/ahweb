@@ -37,6 +37,13 @@ review webui changes against all the docs/review-webui-xxx.md
 ## gocode
 review api changes against all the docs/review-api-xxx.md
 
+## review output
+- For every rule in each applicable `docs/review-*.md`, include one table row, even when the rule does not apply.
+- Status must be `OK`, `ERR`, or `SKIP`.
+- For `ERR`, describe the violation, include file:line, and state next action.
+- For `SKIP`, state why the rule does not apply.
+- List every review rules file read in full.
+
 ## discussing code structure using mermaid diagrams
 when discussing Adapter's code, its possible to use seq diagram
 each of the Adapter fns will be a par scope, named like "Connect()" / "CleanUp()"
