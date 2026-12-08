@@ -751,7 +751,7 @@ func (a *Adapter) Poll(s *harness.Session) error {
 				name = filepath.Base(fields[0])
 			}
 			content, _ = item["aggregatedOutput"].(string)
-			return _toolEvent(name, id, content, "", timestamp, status == "failed", nil, status != "inProgress")
+			return _toolEvent(name, id, content, cmd, timestamp, status == "failed", nil, status != "inProgress")
 		case "Extension", "extension", "fileChange", "mcpToolCall", "dynamicToolCall", "webSearch", "imageGeneration":
 			id, _ := item["id"].(string)
 			name := typeName
