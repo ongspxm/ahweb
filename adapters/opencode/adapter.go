@@ -105,12 +105,18 @@ func (c *Conn) call(method, path string, query url.Values, body any, result any)
 		path = "/api/session/" + url.PathEscape(c.HarnessID) + path
 	}
 	for attempt := 0; attempt < 2; attempt++ {
-		if err := (&Adapter{}).Ready(); err != nil {
-			return err
-		}
 		serviceMu.Lock()
 		base, pass := serviceURL, password
 		serviceMu.Unlock()
+		if base == "" {
+			if err := (&Adapter{}).Ready(); err != nil {
+				return err
+			}
+			serviceMu.Lock()
+			base, pass = serviceURL, password
+			serviceMu.Unlock()
+		}
+
 		ensureEventListenerUp()
 		var reader io.Reader
 		if body != nil {
@@ -277,9 +283,6 @@ func (a *Adapter) ListSessions(realFolder string) ([]harness.SessionLite, error)
 // === session admin fns
 
 func (a *Adapter) Connect(s *harness.Session, force bool) error {
-	if err := a.Ready(); err != nil {
-		return err
-	}
 	cacheMu.Lock()
 	conn := cache[s.RealPath][s.ID]
 	if conn != nil && !force {

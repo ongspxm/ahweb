@@ -106,9 +106,6 @@ func (a *Adapter) Ready() error {
 }
 
 func (a *Adapter) GetModels() (map[string]harness.Model, error) {
-	if err := a.Ready(); err != nil {
-		return nil, err
-	}
 	cwd, err := os.Getwd()
 	if err != nil {
 		return nil, fmt.Errorf("could not get working directory for Grok model catalog: %w", err)
@@ -167,9 +164,6 @@ func (a *Adapter) GetModels() (map[string]harness.Model, error) {
 }
 
 func (a *Adapter) ListSessions(realFolder string) ([]harness.SessionLite, error) {
-	if err := a.Ready(); err != nil {
-		return nil, err
-	}
 	if a.harnessIDToSessID[realFolder] == nil {
 		a.harnessIDToSessID[realFolder] = make(map[string]string)
 	}
@@ -571,9 +565,6 @@ func (c *conn) callAcpWithTimeout(method string, params map[string]any) (map[str
 }
 
 func (a *Adapter) Connect(s *harness.Session, _ bool) error {
-	if err := a.Ready(); err != nil {
-		return err
-	}
 	a.mu.Lock()
 	if a.conns[s.RealPath] == nil {
 		a.conns[s.RealPath] = make(map[string]*conn)

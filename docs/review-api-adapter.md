@@ -63,3 +63,10 @@ Invariant: "Content" contains only tool output/result (good: hello; bad: {"comma
 Verify: inspect live and full-history "tool_end" events from a real tool call -> content matches returned output and contains no command, input, status, or wrapper fields.
 Exceptions: if harness gives no output/result, flag it out; do not substitute call metadata.
 Severity: P2 if available output is missing or mixed with call metadata.
+
+## ADAPTER-009: initialize shared state in Ready() and ListSession()
+Trigger: adapter funcs keep calling Ready() at start of function. Adapter states/maps are init outside of Ready() and ListSession()
+Invariant: Ready() initializes adapter-wide state. ListSession() initialize state that needs a folder. eg: Ready() init conns map and ListSesssion() init conns[realFolder] map
+Verify: check all adapter functions, and connection helpers. Shared setup must be done in either Ready() or ListSession().
+Exceptions: package-level state; model data built in GetModels(); per-session state; setup for an on-demand feature; recovery after shared state is lost; per-call CLI checks.
+Severity: P2 if shared setup is delayed or needlessly repeated.

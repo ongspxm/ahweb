@@ -28,6 +28,11 @@ why. Initial `/api/status` and `/api/models` calls can race; status loads model 
 fix. Load `/api/models` after startup status completes. Skip unsupported `PerformanceObserver` entry types.
 verify. `go test ./...` retry pass (first run hit a transient event-handler timing failure); `go build ./...`, `node --check web/app_status.js`, `git diff --check`, and pre-commit pass.
 
+## 2026-12-03 DONE. adapters. centralize initialization
+why. Adapter initialization lives across Ready() and other methods, so it is hard to see what setup is safe and shared.
+change. Add a review-api-adapter rule to put all possible initialization in Ready(), then scan every adapter and move initialization that does not need session or folder input.
+verify. go test ./..., go build ./..., git diff --check, git diff --cached --check, and pre-commit run --files adapters/grok/adapter.go adapters/opencode/adapter.go docs/review-api-adapter.md web/index.html pass. Scanned Ready() setup across all 8 adapters.
+
 ## 2026-12-02 DONE. Codex. show command output
 why. Command tool content shows item JSON, burying command output.
 fix. adapters/codex/adapter.go uses aggregatedOutput for command tool content and skips other item fields.
