@@ -32,6 +32,8 @@ type appConfig struct {
 	CursorDefaultReasoning     string   `json:"cursor_default_reasoning"`
 	CopilotDefaultModel        string   `json:"copilot_default_model"`
 	CopilotDefaultReasoning    string   `json:"copilot_default_reasoning"`
+	GrokDefaultModel           string   `json:"grok_default_model"`
+	GrokDefaultReasoning       string   `json:"grok_default_reasoning"`
 }
 
 func (c appConfig) validate() error {

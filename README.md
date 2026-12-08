@@ -29,8 +29,33 @@ ahweb help
 ## Development
 `go run .` (default port: `8321`); use `go run . -port 9090` to choose a port at startup.
 
-Run `scripts/setup-githooks.sh` for automated checks. See `AGENTS.md` for coding rules and test commands.
+## Adapter feature support
+`1` = supported, `0` = not supported, `?` = partial or best effort.
+Event model/reasoning rows apply to assistant and thinking events; missing source metadata stays empty.
 
+| Feature | pi | prime | opencode | codex | cursor | claude | copilot | grok |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Reports usage - tokens | 1 | 1 | ? | 1 | 1 | 1 | 1 | ? |
+| Reports usage - cost | 1 | 1 | 1 | 1 | 1 | 1 | 1 | ? |
+| Reports usage - context wind size | 1 | 1 | 1 | 1 | 0 | ? | 0 | 1 |
+| Returns thinking events | 1 | 1 | 1 | 1 | 0 | 1 | 1 | 1 |
+| Returns images on historical reads | 1 | 1 | 1 | ? | 0 | ? | ? | 1 |
+| Returns tool details on historical reads | 1 | 1 | 1 | 1 | ? | 1 | 1 | 1 |
+| Return event model | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 |
+| Return event reasoning | 1 | 1 | 1 | 1 | 0 | 1 | 1 | 1 |
+| Can set prompt reasoning | 1 | 1 | 1 | 1 | 0 | 1 | 1 | 1 |
+| Can natively steer mid-turn | 1 | 1 | 1 | 1 | 0 | 0 | 0 | 1 |
+| Can send images in prompts | 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 |
+| Can open parent-child session | 1 | 1 | 1 | 1 | 1 | 1 | 0 | ? |
+| Can Delete session | 1 | ? | 1 | 1 | 0 | 0 | 1 | 1 |
+| Can Rewind to previous user msg | 1 | 1 | 1 | 1 | 0 | 0 | 0 | 0 |
+| Impl historical reads thru conn/cli | 1 | 1 | 1 | 1 | 0 | 0 | 0 | 1 |
+| Impl historical reads thru file/db | 0 | 0 | 0 | 0 | 1 | 1 | 1 | 0 |
+| Impl Session ctrl thru shared conn | 0 | 1 | 1 | 1 | 0 | 0 | 0 | 1 |
+| Impl Session ctrl thru isolated RPC | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| Impl Session ctrl thru short-lived cmd stdout | 0 | 0 | 0 | 0 | 1 | 1 | 1 | 0 |
+
+Run `scripts/setup-githooks.sh` for automated checks. See `AGENTS.md` for coding rules and test commands.
 ## API
 All fields required unless marked optional.
 - `GET /host` returns normalized instance name, used for identifying server.
@@ -108,35 +133,21 @@ Session flow fns:
 
 Session adapter calls are run by the poll worker, except `Stop`, which the stop API calls directly.
 
-## Adapter feature support
-`1` = supported, `0` = not supported, `?` = partial or best effort.
-Event model/reasoning rows apply to assistant and thinking events; missing source metadata stays empty.
-
-| Feature | pi | prime | opencode | codex | cursor | claude | copilot |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| Reports usage - tokens | 1 | 1 | ? | 1 | 1 | 1 | 1 |
-| Reports usage - cost | 1 | 1 | 1 | 1 | 1 | 1 | 1 |
-| Reports usage - context wind size | 1 | 1 | 1 | 1 | 0 | ? | 0 |
-| Returns thinking events | 1 | 1 | 1 | 1 | 0 | 1 | 1 |
-| Returns images on historical reads | 1 | 1 | 1 | ? | 0 | ? | ? |
-| Returns tool details on historical reads | 1 | 1 | 1 | 1 | ? | 1 | 1 |
-| Return event model | 1 | 1 | 1 | 1 | 1 | 1 | 1 |
-| Return event reasoning | 1 | 1 | 1 | 1 | 0 | 1 | 1 |
-| Can set prompt reasoning | 1 | 1 | 1 | 1 | 0 | 1 | 1 |
-| Can send prompt mid-run | 1 | 1 | 1 | 1 | 0 | 0 | 0 |
-| Can send images in prompts | 1 | 1 | 1 | 1 | 1 | 1 | 1 |
-| Can open parent-child session | 1 | 1 | 1 | 1 | 1 | 1 | 0 |
-| Can Delete session | 1 | ? | 1 | 1 | 0 | 0 | 1 |
-| Can Rewind to previous user msg | 1 | 1 | 1 | 1 | 0 | 0 | 0 |
-| Impl historical reads thru file/db | 0 | 0 | 0 | 0 | 1 | 1 | 1 |
-| Impl Session ctrl thru shared conn | 0 | 1 | 1 | 1 | 0 | 0 | 0 |
-| Impl Session ctrl thru isolated RPC | 1 | 0 | 0 | 0 | 0 | 0 | 0 |
-| Impl Session ctrl thru short-lived cmd stdout | 0 | 0 | 0 | 0 | 1 | 1 | 1 |
+## Adapter notes
+These are some impl notes for the various harness, this will help in understanding the design
 
 ### pi notes
 - each sess start one pi cli rpc
 - listSessions() pull info from jsonl files
 - rewind loads a small embedded RPC extension that navigates to the selected user entry.
+
+### grok notes
+- each active sess keeps 1 active "grok agent stdio" ACP cmd
+- live ACP updates can dupe until full-history poll reloads "session/load" and replaces stream cache
+- poll gets tokens + cost from "x.ai/session/usage"; starting a new cmd resets ledger, so --resume seeds usage from historical replay
+- ACP `initialize` gives models + context window; `session/set_config_option` sets model and non-empty reasoning
+- child IDs come from parent history, when we see "subagent tool calls"
+- this means that the init list after restart can miss children; parent poll fills cache, next list shows them
 
 ### prime notes
 - listSession do pure file reading, just like in pi

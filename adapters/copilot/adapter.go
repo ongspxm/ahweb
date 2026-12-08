@@ -113,25 +113,24 @@ func (*Adapter) GetModels() (map[string]harness.Model, error) {
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("could not start Copilot ACP: %w", err)
 	}
-	defer func() {
-		_ = stdin.Close()
-		if cmd.Process != nil {
-			_ = cmd.Process.Kill()
-		}
-		_ = cmd.Wait()
-	}()
+	scanner := bufio.NewScanner(stdout)
+	scanner.Buffer(make([]byte, 64*1024), 10*1024*1024)
 	timer := time.AfterFunc(30*time.Second, func() {
 		if cmd.Process != nil {
 			_ = cmd.Process.Kill()
 		}
 	})
 	defer timer.Stop()
+	defer func() {
+		_ = stdin.Close()
+		for scanner.Scan() {
+		}
+		_ = cmd.Wait()
+	}()
 
 	if _, err := fmt.Fprintln(stdin, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{}}}`); err != nil {
 		return nil, fmt.Errorf("could not initialize Copilot ACP: %w", err)
 	}
-	scanner := bufio.NewScanner(stdout)
-	scanner.Buffer(make([]byte, 64*1024), 10*1024*1024)
 	for scanner.Scan() {
 		var msg struct {
 			ID int `json:"id"`

@@ -20,6 +20,7 @@ import (
 	"github.com/ongspxm/ahweb/adapters/codex"
 	"github.com/ongspxm/ahweb/adapters/copilot"
 	"github.com/ongspxm/ahweb/adapters/cursor"
+	"github.com/ongspxm/ahweb/adapters/grok"
 	"github.com/ongspxm/ahweb/adapters/opencode"
 	"github.com/ongspxm/ahweb/adapters/pi"
 	"github.com/ongspxm/ahweb/adapters/prime"
@@ -139,7 +140,7 @@ func main() {
 		serverStartTimestampMs: time.Now().UnixMilli(),
 		hostIdentity:           hostIdentity,
 		adapters: map[string]harness.Adapter{
-			"pi": &pi.Adapter{}, "prime": &prime.Adapter{}, "opencode": &opencode.Adapter{}, "claude": &claude.Adapter{}, "codex": &codex.Adapter{}, "cursor": &cursor.Adapter{}, "copilot": &copilot.Adapter{},
+			"pi": &pi.Adapter{}, "prime": &prime.Adapter{}, "opencode": &opencode.Adapter{}, "claude": &claude.Adapter{}, "codex": &codex.Adapter{}, "cursor": &cursor.Adapter{}, "copilot": &copilot.Adapter{}, "grok": &grok.Adapter{},
 		},
 		models:              make(map[string]map[string]harness.Model),
 		unavailableAdapters: make(map[string]string),
@@ -341,6 +342,8 @@ func (a *app) handleConfig(w http.ResponseWriter, r *http.Request) {
 		"cursor_default_reasoning":   func(c *appConfig, value string) error { c.CursorDefaultReasoning = value; return nil },
 		"copilot_default_model":      func(c *appConfig, value string) error { c.CopilotDefaultModel = value; return nil },
 		"copilot_default_reasoning":  func(c *appConfig, value string) error { c.CopilotDefaultReasoning = value; return nil },
+		"grok_default_model":         func(c *appConfig, value string) error { c.GrokDefaultModel = value; return nil },
+		"grok_default_reasoning":     func(c *appConfig, value string) error { c.GrokDefaultReasoning = value; return nil },
 	}
 	set, ok := setters[key]
 	if !ok {

@@ -18,14 +18,12 @@ why. Command tool content shows item JSON, burying command output.
 fix. adapters/codex/adapter.go uses aggregatedOutput for command tool content and skips other item fields.
 verify. go build ./..., git diff --check, and port 18765 API prompt/events check pass; tool_start and tool_end content equal command output.
 
-## 2026-12-02 TODO. grok. add Grok Build adapter
-why. Grok Build CLI is installed (`grok 2.0.7`, public `1.0.98`), but ahweb does not expose its sessions.
-dig. `grok agent stdio` supports ACP. Grok stores session metadata and update logs under `$GROK_HOME/sessions/<encoded-cwd>/<session-id>/`.
+## 2026-12-02 DONE. adapter/grok. add Grok Build CLI
+why. Grok Build CLI is installed (`grok 2.0.7`, public `1.0.98`), but ahweb did not expose its sessions.
 shape.
-- api: add `adapters/grok/adapter.go`. Use ACP for session control, model/reasoning options, prompts, and streamed events. Read `summary.json` for session metadata and parent IDs; verify whether ACP load returns full history, else parse `updates.jsonl`.
-- api: probe image prompts, cancellation, steering, rewind, and delete. Keep unverified controls unsupported.
-- api: register Grok in `main.go`. Update README feature matrix.
-check. test ACP create/load/history/prompt/stop with disposable session; `go test ./...`, `go build ./...`, and side-port `/api/list` + `/api/events` + `/api/prompt` checks.
+- api: add `adapters/grok/adapter.go`; one headless CLI process per prompt, ACP initialize for model metadata, local `updates.jsonl` reads with `stream-json` fallback.
+- api: register Grok in `main.go`; update README matrix. Keep mid-run prompts and rewind unsupported.
+check. api check returned Grok models/reasoning, image, thinking, model/reasoning, tool start/end, token totals, and 256000 context window; `POST /cleanup` deleted a disposable session. Follow-up found Grok defaults missing from `/api/config`, which broke UI config loading; add both keys and verify GET/POST plus new prompt. Cost ticks and parent-child sessions remain best effort.
 
 ## 2026-12-02 DONE. webui/api. stage git changes
 why. Git pane only showed diffs, so users could not stage changes.
